@@ -1,0 +1,9 @@
+pandas>=2.0
+numpy>=1.24
+yfinance>=0.2.40
+scipy>=1.11
+pyarrow>=14.0
+
+# ---- OPCIONAIS: só para CONTA REAL (Fase 1+). O painel/treino funciona sem elas. ----
+# ccxt>=4.0          # cripto (Binance, Mercado Bitcoin, etc.)
+# MetaTrader5>=5.0   # ações B3 (só Windows; precisa do terminal MT5 aberto e logado)

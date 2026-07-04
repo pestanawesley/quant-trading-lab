@@ -1,0 +1,1443 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Projeção de Ações — Painel Quant</title>
+<meta name="theme-color" content="#070a10">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/icons/app/apple-touch-icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Projeção">
+<script src="/static/vendor/chart.umd.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Rajdhani:wght@500;600;700&family=Orbitron:wght@600;800&display=swap');
+  :root{--bg:#0a0e14;--panel:#101a26;--panel2:#0c141d;--line:#1d2c3e;--line2:#264056;--txt:#dff3fb;
+        --mut:#9fb6c7;--mut2:#5f7d91;--green:#34e07f;--red:#ff6b6b;--accent:#00d4ff;--gold:#f7c948;--blue:#6aa8ff;
+        --orb:'Orbitron','Rajdhani',sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace;}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden}
+  body{background:radial-gradient(1200px 600px at 15% -5%,rgba(0,212,255,.08),transparent 55%),radial-gradient(900px 500px at 110% 8%,rgba(0,212,255,.05),transparent 60%),#0a0e14;
+        color:var(--txt);font:12px/1.4 'Rajdhani','Segoe UI',system-ui,sans-serif}
+  /* grade técnica de fundo (decorativa) */
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;background:repeating-linear-gradient(0deg,rgba(0,212,255,.022) 0 1px,transparent 1px 46px)}
+  .wrap{position:relative;z-index:1}
+  /* cantos de moldura + scanline (HUD, decorativos) */
+  .cc-corner{position:fixed;width:24px;height:24px;pointer-events:none;z-index:40;border:1px solid rgba(0,212,255,.32)}
+  .cc-corner.tl{top:6px;left:6px;border-right:none;border-bottom:none}
+  .cc-corner.tr{top:6px;right:6px;border-left:none;border-bottom:none}
+  .cc-corner.bl{bottom:6px;left:6px;border-right:none;border-top:none}
+  .cc-corner.br{bottom:6px;right:6px;border-left:none;border-top:none}
+  .cc-scanline{position:fixed;left:0;right:0;height:90px;pointer-events:none;z-index:2;background:linear-gradient(180deg,transparent,rgba(0,212,255,.022),transparent);animation:cc-scan 9s linear infinite}
+  @keyframes cc-scan{0%{top:-3%}100%{top:103%}}
+  *{scrollbar-width:thin;scrollbar-color:rgba(0,212,255,.4) transparent}
+  ::-webkit-scrollbar{width:8px;height:8px}
+  ::-webkit-scrollbar-track{background:rgba(0,212,255,.05);border-radius:8px}
+  ::-webkit-scrollbar-thumb{background:rgba(0,212,255,.38);border-radius:8px}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(0,212,255,.65)}
+  h1{font-family:var(--orb);font-size:12px;font-weight:800;letter-spacing:.14em;flex-shrink:0;text-shadow:0 0 12px rgba(0,212,255,.35)}.h1 span{color:var(--accent)}
+  .sub{display:none}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0}
+  .ck-clock{font-family:var(--mono);font-size:10px;color:var(--mut);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:3px 9px;white-space:nowrap;cursor:help}
+  .ck-clock b{color:var(--accent);font-weight:700}
+  .fontctl{display:flex;gap:4px;flex-shrink:0}
+  .fontctl button{background:var(--panel2);color:var(--accent);border:1px solid var(--line);padding:3px 10px;font-size:12px;font-weight:800;border-radius:7px;cursor:pointer}
+  .fontctl button:hover{border-color:var(--accent)}
+  .wrap{width:100vw;height:100vh;display:flex;flex-direction:column;padding:5px 12px}
+  .apphead{flex-shrink:0}
+  @keyframes fadein{from{opacity:0}to{opacity:1}}
+  /* ===== COCKPIT — TUDO NUMA TELA, SEM ABAS, SEM ROLAGEM DE TELA =====
+     A tela é fixa (html/body overflow:hidden). O cockpit é um grid que preenche o que sobra.
+     REGRA: nenhum bloco rola; o conteúdo é LIMITADO (top N visível + clique pra ver o detalhe).
+     Detalhe (análise do ativo) e Treino abrem POR CIMA (.modal) — sobreposição, não rolagem. */
+  .cockpit{flex:1;min-height:0;margin-top:6px;display:grid;gap:7px;
+    grid-template-columns:1.16fr 0.76fr 1.34fr;
+    grid-template-rows:auto minmax(0,1fr) minmax(0,0.8fr);
+    grid-template-areas:"strip strip strip" "cot best news" "trei best news";}
+  .ck-strip{grid-area:strip;margin-bottom:0}
+  .ck-cot{grid-area:cot}.ck-best{grid-area:best}.ck-news{grid-area:news}.ck-treino{grid-area:trei}
+  /* direita: Manchetes + Agenda LADO A LADO, em bloquinhos */
+  .ck-news{min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:7px}
+  .ck-news>.panel{min-height:0}
+  /* todo bloco do cockpit (inclui os aninhados em .ck-news) preenche a célula e NÃO rola */
+  .cockpit .panel{margin-bottom:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;padding:6px 9px}
+  .cockpit .panel h2{flex-shrink:0;display:flex;align-items:center;gap:5px;margin-bottom:4px;padding-bottom:4px;font-size:9px}
+  .cockpit .panel>div{min-height:0}
+  /* densidade: itens menores p/ caber MAIS */
+  .cockpit .quote{padding:4px 7px;gap:6px}
+  .cockpit .quote .nm{font-size:10px}.cockpit .quote .pr{font-size:10px}.cockpit .quote .ch{font-size:8px;min-width:40px;padding:1px 4px}
+  .cockpit .ck-cot .watch{grid-template-columns:1fr 1fr;gap:4px}
+  /* cotações em 2 colunas estreitas: aperta a linha p/ caber mais e NÃO vazar atrás do bloco */
+  .cockpit .ck-cot .quote{min-width:0;overflow:hidden;padding:3px 6px;gap:4px;border-left-width:2px}
+  .cockpit .ck-cot .quote .qid{gap:4px}
+  .cockpit .ck-cot .quote .nm{font-size:9px}
+  .cockpit .ck-cot .quote .pr{font-size:8.5px}
+  .cockpit .ck-cot .quote .ch{font-size:7px;min-width:31px;padding:1px 3px}
+  .cockpit .ck-cot .qav.sm{width:13px;height:13px;font-size:7px}
+  .cockpit .cat{margin-bottom:5px;gap:4px}.cockpit .cat button{padding:3px 7px;font-size:9px}
+  /* manchetes e agenda: mostram muitos; o bloco rola por dentro (barra ciano visível) sem quebrar a página */
+  .cockpit #ini_news{gap:5px;flex:1;min-height:0;overflow-y:auto;padding-right:4px}
+  .cockpit #agenda_list{flex:1;min-height:0;overflow-y:auto;padding-right:4px}
+  /* manchete = bloquinho com leitura de impacto (📈 sobe / 📉 cai + ✅ bateu/❌ errou) */
+  .cockpit #ini_news .nitem{padding:4px 7px}
+  .cockpit #ini_news .nitem .src{font-size:7.5px}
+  .cockpit #ini_news .nitem{padding:3px 7px}
+  .cockpit #ini_news .nitem .tit{font-size:9px;line-height:1.18;margin-top:1px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .cockpit #ini_news .nitem .tm{font-size:7.5px;margin-top:1px}
+  .cockpit #ini_news .nitem .imp{font-size:7px;margin-top:2px;padding:2px 4px;line-height:1.25}
+  .cockpit .agday{margin-bottom:5px}.cockpit .agev{padding:4px 8px}
+  .cockpit .agev-ev{font-size:10px}
+  .cockpit .agev-ex{font-size:9px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .cockpit .agday-num{font-size:16px}
+  .h2sub{color:var(--mut);font-weight:400;text-transform:none;font-size:9px;letter-spacing:0}
+  .h2link{margin-left:auto;color:var(--accent);font-weight:600;text-transform:none;font-size:9.5px;letter-spacing:0;cursor:pointer;border-bottom:1px dashed var(--accent)}
+  .h2link:hover{color:#fff;border-color:#fff}
+  .blk-upd{margin-left:auto;font-family:var(--mono);font-size:8px;color:var(--mut2);font-weight:400;text-transform:none;letter-spacing:0;cursor:help}
+  /* treino: mini-bloco no cockpit */
+  #treino_mini{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+  .tmini-row{display:flex;justify-content:space-between;align-items:center;font-size:11px;padding:4px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:7px}
+  .tmini-row b{font-family:var(--mono)}
+  .treino-open{width:100%;padding:9px;font-size:13px;font-weight:700;margin-top:auto;flex-shrink:0}
+  /* treino: overlay (grid 2 colunas dentro do modal) */
+  #treino_modal .box{max-width:920px}
+  .tgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
+  .tgrid .panel{margin-bottom:0}
+  .stack{display:flex;flex-direction:column;gap:10px;min-width:0}
+  @media(max-width:680px){.tgrid{grid-template-columns:1fr}}
+  /* telas estreitas (celular): empilha; aí a rolagem é exceção aceitável de mobile */
+  @media(max-width:820px){.cockpit{grid-template-columns:1fr;grid-template-rows:none;grid-auto-rows:min-content;grid-template-areas:none;overflow-y:auto}.cockpit>.panel{overflow:visible}.ck-strip,.ck-cot,.ck-best,.ck-news,.ck-agenda,.ck-treino{grid-area:auto}}
+  /* esqueleto de carregamento (lazy-load) */
+  .skel-c{display:flex;flex-direction:column;gap:7px}
+  .skel{position:relative;overflow:hidden;height:52px;background:var(--panel2);border:1px solid var(--line);border-radius:9px}
+  .skel::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.05),transparent);transform:translateX(-100%);animation:shimmer 1.4s infinite}
+  @keyframes shimmer{100%{transform:translateX(100%)}}
+  /* ===== mobile (Passo 4): alvos de toque maiores, menu rolável, texto legível ===== */
+  @media(max-width:760px){
+    .wrap{padding:0 12px 26px}
+    .apphead{margin:0 -12px;padding:7px 12px 0}
+    .h1{font-size:12.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hide-mob{display:none}
+    .topbar{gap:8px}
+    .fontctl{flex-shrink:0;gap:4px}
+    .fontctl button{padding:6px 9px;font-size:12px}
+    .tabs{flex-wrap:nowrap;overflow-x:auto;margin-bottom:0;-webkit-overflow-scrolling:touch}
+    .tabs::-webkit-scrollbar{display:none}
+    .tab{padding:11px 15px;font-size:12.5px;white-space:nowrap}
+    .view{scroll-margin-top:108px}
+    #v-inicio{min-height:auto}
+    .cat button{padding:8px 13px;font-size:11.5px}
+    .busca input,.busca button{padding:10px 12px;font-size:12.5px}
+    .mkt-evt{max-width:none;align-items:flex-start;text-align:left}
+    .mkt-main{gap:14px}
+    .dash{grid-template-columns:1fr}
+    .quote .nm{font-size:11px}.quote .pr{font-size:12.5px}
+    .mch-tit,.nitem .tit{font-size:11px}
+    .chance-row,.mmot{font-size:10px}
+    .cat,.mkt-st span,.mkt-lbl{font-size:9px}
+  }
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;background:linear-gradient(180deg,var(--panel),var(--panel2));
+       border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:6px 0 10px;box-shadow:0 4px 16px rgba(0,0,0,.28)}
+  .fld{display:flex;flex-direction:column;gap:4px}
+  .fld label{font-size:9.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.4px}
+  input,select{background:var(--panel2);border:1px solid var(--line);color:var(--txt);
+        padding:6px 9px;border-radius:7px;font-size:11px;outline:none;min-width:100px}
+  input:focus,select:focus{border-color:var(--accent)}
+  .params{display:flex;gap:8px;flex-wrap:wrap}
+  button{background:var(--accent);color:#04110f;border:none;padding:7px 14px;border-radius:7px;
+        font-weight:700;cursor:pointer;font-size:11px}
+  button:disabled{opacity:.5;cursor:wait}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px;margin:10px 0}
+  .card{background:linear-gradient(180deg,#18232f,#111924);border:1px solid var(--line);border-radius:11px;padding:10px 12px;box-shadow:0 3px 12px rgba(0,0,0,.25);position:relative;overflow:hidden}
+  .card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);opacity:.7}
+  .card .k{font-size:9px;color:var(--mut);text-transform:uppercase;letter-spacing:.3px}
+  .card .v{font-size:14px;font-weight:800;margin-top:2px}
+  .card .hint{font-size:9px;color:var(--mut);margin-top:2px;line-height:1.3}
+  .mcbox{background:#0a1722;border:1px solid #14324a;border-radius:10px;padding:14px;margin-bottom:14px}
+  .mc-item{margin-bottom:10px}.mc-item .q{font-size:13px;color:var(--txt)}
+  .mc-item .e{font-size:11.5px;color:var(--mut);margin-top:2px}
+  .pos{color:var(--green)}.neg{color:var(--red)}.acc{color:var(--accent)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:880px){.grid2{grid-template-columns:1fr}}
+  .panel{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);padding:8px 11px;margin-bottom:7px;box-shadow:0 3px 12px rgba(0,0,0,.26);clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px)}
+  .panel h2{font-family:var(--orb);font-size:9.5px;color:var(--accent);font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:5px}
+  /* números no estilo HUD (mono) */
+  .mkt-word,.stat-v,.pcard-pl,.quote .pr,.mkt-st b,.stat-v,.emo-bar+b,.hitem b{font-family:var(--mono)}
+  .mc{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mc div{font-size:13px}.mc b{color:var(--gold)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.4px}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .warn{background:#1a1407;border:1px solid #3d2f08;color:#e9c96a;font-size:12px;padding:12px 14px;border-radius:10px;margin-top:6px}
+  .info{background:rgba(45,212,191,.06);border:1px solid var(--line);border-left:3px solid var(--accent);color:var(--mut);font-size:10px;line-height:1.45;padding:7px 11px;border-radius:8px;margin-bottom:9px}
+  .info b{color:var(--txt)}
+  .err{background:#2a0f0f;border:1px solid #5a1c1c;color:#ff9a9a;padding:12px;border-radius:10px;display:none;margin:10px 0}
+  .spin{color:var(--accent);display:none;font-size:13px}
+  .pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:700}
+  .pill.alta{background:#0e2b1a;color:var(--green)}.pill.baixa{background:#2b0e0e;color:var(--red)}
+  .pill.lateral,.pill.normal{background:#22272f;color:var(--mut)}
+  .pill.forte{background:#0e2030;color:var(--blue)}.pill.fraco{background:#22272f;color:var(--mut)}
+  .heat td{text-align:center;font-variant-numeric:tabular-nums}
+  .learn{max-width:880px;line-height:1.55;font-size:12.5px;flex:1;min-height:0;overflow-y:auto;padding-right:8px}
+  .learn h3{font-size:17px;color:var(--accent);margin:26px 0 10px;border-bottom:1px solid var(--line);padding-bottom:7px}
+  .learn h4{font-size:14.5px;color:var(--txt);margin:18px 0 4px}
+  .learn p{color:#c5d0dc;font-size:13.5px;margin-bottom:9px}
+  .learn b{color:var(--txt)}
+  .learn .ex{background:#0e141c;border-left:3px solid var(--accent);padding:9px 13px;border-radius:6px;margin:9px 0;font-size:13px;color:var(--mut)}
+  .learn ul{margin:6px 0 12px 18px;color:#c5d0dc;font-size:13.5px}
+  .learn li{margin-bottom:6px}
+  .learn .big{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:10px 0}
+  .help{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;
+    border-radius:50%;background:var(--blue);color:#04110f;font-size:10px;font-weight:700;
+    cursor:help;margin-left:5px;position:relative;vertical-align:middle}
+  .help::after{content:attr(data-tip);position:absolute;left:0;bottom:160%;
+    background:#0a1722;border:1px solid var(--blue);color:var(--txt);padding:9px 11px;border-radius:8px;
+    width:250px;font-size:11.5px;font-weight:400;line-height:1.5;text-align:left;text-transform:none;
+    letter-spacing:0;z-index:60;box-shadow:0 6px 18px rgba(0,0,0,.55);opacity:0;visibility:hidden;transition:opacity .12s}
+  .help:hover::after{opacity:1;visibility:visible}
+  /* ----- tela corretora ----- */
+  .cat{display:flex;gap:5px;margin:0 0 8px;flex-wrap:wrap;flex-shrink:0}
+  .cat button{background:var(--panel2);color:var(--mut);border:1px solid var(--line);padding:4px 9px;font-size:10px;border-radius:6px}
+  .cat button.on{background:var(--accent);color:#04110f;border-color:var(--accent)}
+  .treset{background:var(--panel2);color:var(--accent);border:1px solid var(--line);padding:5px 12px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+  .treset:hover{border-color:var(--accent)}
+  .ch2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .ch2h{font-size:9px;text-transform:uppercase;font-weight:800;letter-spacing:.4px;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+  .ch2col:first-child .ch2h{color:var(--green)}.ch2col:last-child .ch2h{color:var(--gold)}
+  .chance-row{padding:4px 6px;margin-bottom:3px;cursor:pointer;font-size:10.5px;border-left:2px solid var(--line2);border-radius:0 5px 5px 0;transition:background .12s}
+  .ch2col:first-child .chance-row{border-left-color:rgba(52,224,127,.55)}
+  .ch2col:last-child .chance-row{border-left-color:rgba(247,201,72,.55)}
+  .chance-row:hover{background:rgba(45,212,191,.08)}
+  .chance-row b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--txt);min-width:0;flex:1}
+  .chance-row .mot{display:block;font-size:8.5px;color:var(--mut);line-height:1.2}
+  #ini_news{display:flex;flex-direction:column;gap:6px}
+  #ini_news .mch{display:block;text-decoration:none;background:linear-gradient(180deg,#18232f,#111924);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:8px;padding:6px 9px;box-shadow:0 2px 7px rgba(0,0,0,.2);transition:transform .12s,border-color .12s}
+  #ini_news .mch:hover{transform:translateY(-1px);border-color:var(--accent)}
+  #ini_news .mch.up{border-left-color:var(--green)}#ini_news .mch.down{border-left-color:var(--red)}#ini_news .mch.neu{border-left-color:var(--line2)}
+  #ini_news .mch-src{font-size:8px;font-weight:800;letter-spacing:.3px;color:var(--accent);text-transform:uppercase}
+  #ini_news .mch-tit{font-size:10px;color:var(--txt);line-height:1.3;margin-top:2px;font-weight:600}
+  /* (layout das colunas agora é feito por .bgrid — ver bloco DASHBOARD acima) */
+  .qrow{display:grid;grid-template-columns:1fr 40px auto;align-items:center;gap:8px;padding:5px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+  .qrow:last-child{border-bottom:none}.qrow:hover{background:var(--panel2)}
+  .qn{font-size:10.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .qspark{width:38px;height:14px;display:block}
+  .qpr{text-align:right;font-size:10.5px;white-space:nowrap}.qpr .ch{font-size:9.5px;font-weight:700;margin-left:4px}
+  .watch{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:6px}
+  .quote{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:7px;padding:6px 9px;cursor:pointer;transition:border-color .12s,background .12s}
+  .quote.up{border-left-color:var(--green)}.quote.down{border-left-color:var(--red)}.quote.obs{border-left-color:var(--gold)}
+  .mbadge{font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.3px;padding:1px 6px;border-radius:10px;flex-shrink:0}
+  .mbadge.v{background:rgba(52,224,127,.16);color:var(--green)}.mbadge.a{background:rgba(247,201,72,.16);color:var(--gold)}
+  .mmot{font-size:8.5px;color:var(--mut);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .quote:hover{border-color:var(--accent);background:var(--panel)}
+  .quote .top{display:flex;justify-content:space-between;align-items:center;gap:5px}
+  .quote .qid{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+  .qav{position:relative;overflow:hidden;width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;color:#fff;flex-shrink:0;box-shadow:0 1px 3px rgba(0,0,0,.35);text-shadow:0 1px 1px rgba(0,0,0,.3)}
+  .qav img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;border-radius:50%}
+  .qav.sm{width:15px;height:15px;font-size:8px}
+  .qav.lg{width:34px;height:34px;font-size:15px}
+  .acell{display:inline-flex;align-items:center;gap:6px;min-width:0}.acell b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .crh{display:flex;align-items:center;gap:5px;min-width:0}
+  .quote .nm{font-size:11px;font-weight:600;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .quote .pr{font-family:var(--mono);font-size:11px;font-weight:700;white-space:nowrap;flex-shrink:0}
+  .quote .ch{font-size:9px;font-weight:800;flex-shrink:0;padding:1px 5px;border-radius:8px;min-width:46px;text-align:center}
+  .quote .ch.pos{background:rgba(52,224,127,.15);color:var(--green)}.quote .ch.neg{background:rgba(255,107,107,.15);color:var(--red)}
+  .spark{display:none}
+  @keyframes flup{0%{background:rgba(46,224,122,.16)}100%{background:transparent}}
+  @keyframes fldn{0%{background:rgba(255,107,107,.16)}100%{background:transparent}}
+  .quote.fup{animation:flup .9s ease-out}
+  .quote.fdn{animation:fldn .9s ease-out}
+  .modal{position:fixed;inset:0;background:rgba(2,6,10,.72);display:none;align-items:center;justify-content:center;z-index:100;padding:20px}
+  .modal.on{display:flex}
+  .modal .box{background:var(--bg);border:1px solid var(--line);border-radius:16px;max-width:720px;width:100%;padding:20px 22px;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  .modal .x{float:right;cursor:pointer;color:var(--mut);font-size:22px;line-height:1;font-weight:700}
+  .modal h2{font-size:20px;margin-bottom:2px}.modal .tk2{color:var(--mut);font-size:12px;margin-bottom:14px}
+  .semaf{font-size:16px;font-weight:800;padding:12px 18px;border-radius:12px;display:flex;align-items:center;gap:10px;margin-bottom:14px}
+  .semaf.verde{background:#0e2b1a;color:var(--green);border:1px solid #1c5536}
+  .semaf.amarelo{background:#2a2207;color:var(--gold);border:1px solid #5a4a10}
+  .semaf.vermelho{background:#2b0e0e;color:var(--red);border:1px solid #5a1c1c}
+  .semaf .dot{width:14px;height:14px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor}
+  .block{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:14px 16px;margin-bottom:12px}
+  .block .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--mut);margin-bottom:5px}
+  #an_chart{width:100%;display:block}
+  .chart-leg{font-size:10.5px;line-height:1.55;color:var(--mut);margin-top:8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .chart-leg b{font-weight:700}
+  /* toggle de período (timeframe) no modal */
+  .tf-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:10px 0 4px}
+  .tfchip{background:var(--panel2);border:1px solid var(--line);color:var(--mut);padding:5px 12px;border-radius:99px;font-size:12px;cursor:pointer;transition:.12s}
+  .tfchip:hover{border-color:var(--accent);color:var(--accent)}
+  .tfchip.on{background:var(--accent);color:#04110f;border-color:var(--accent);font-weight:700}
+  .tf-hint{font-size:10px;color:var(--mut2)}
+  .setup-row{font-size:11.5px;line-height:1.5;padding:7px 10px;margin-top:6px;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:8px}
+  .setup-row.on{border-left-color:var(--green);background:rgba(52,224,127,.07)}
+  .opp{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px;text-align:center}
+  .opp div .t{font-size:10.5px;color:var(--mut)}.opp div .vv{font-size:16px;font-weight:700;margin-top:2px}
+  /* blocos do modal em bloquinhos lado a lado */
+  .mblocks{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+  .mblocks .block{margin-bottom:0;height:100%}
+  @media(max-width:560px){.mblocks{grid-template-columns:1fr}}
+  /* ----- menu Ferramentas ----- */
+  .tab.dd{position:relative}
+  .ddmenu{position:absolute;top:100%;left:0;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;padding:6px;min-width:215px;z-index:55;display:none;box-shadow:0 12px 32px rgba(0,0,0,.55);margin-top:6px}
+  .tab.dd.open .ddmenu{display:block}
+  .ddmenu div{padding:9px 12px;border-radius:7px;color:var(--txt);font-weight:600;font-size:13px;cursor:pointer;text-transform:none;letter-spacing:0;border:none}
+  .ddmenu div:hover{background:var(--panel2);color:var(--accent)}
+  /* ----- notícias & agenda ----- */
+  /* feed de notícias = colunas de bloquinhos (cada card cresce inteiro: nunca corta, sem buraco no meio) */
+  #news_list{display:flex;gap:7px;align-items:flex-start}
+  #news_list .ncol{flex:1;min-width:0;display:flex;flex-direction:column;gap:7px}
+  .ncat{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+  .ncat button{background:var(--panel2);color:var(--mut);border:1px solid var(--line);padding:5px 11px;font-size:10.5px}
+  .ncat button.on{background:var(--accent);color:#04110f;border-color:var(--accent)}
+  .nitem{display:block;background:linear-gradient(180deg,#18232f,#111924);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:6px 8px;text-decoration:none;transition:transform .14s,border-color .14s,box-shadow .14s;box-shadow:0 2px 8px rgba(0,0,0,.22)}
+  .nitem:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 8px 18px rgba(45,212,191,.14)}
+  .nitem.up{border-left-color:var(--green)}.nitem.down{border-left-color:var(--red)}.nitem.neu{border-left-color:var(--line2)}
+  .nitem .src{font-size:8px;color:var(--accent);font-weight:700;text-transform:uppercase;letter-spacing:.3px}
+  .nitem .tit{font-size:10px;color:var(--txt);margin-top:2px;line-height:1.3;font-weight:600}
+  .nitem .tm{font-size:8px;color:var(--mut2);margin-top:2px}
+  .nitem .imp{font-size:8.5px;margin-top:5px;padding:4px 6px;background:#0e1620;border:1px solid var(--line);border-radius:6px;line-height:1.32}
+  .nitem .imp b{font-weight:700}.nitem .imp .tlink{border:none}
+  .nitem .imp.neu{color:var(--mut)}
+  .nlink{text-decoration:none;color:inherit;display:block}
+  .tlink{color:var(--accent);cursor:pointer;border-bottom:1px dashed var(--accent);font-weight:600;white-space:nowrap}
+  .tlink:hover{color:#fff;border-color:#fff}
+  .busca{display:flex;gap:6px;margin-bottom:8px;flex-shrink:0}
+  .busca input{flex:1;min-width:0;font-size:11px;padding:6px 9px}
+  .busca button{padding:6px 12px;font-size:11px}
+  /* ----- chat do Mentor ----- */
+  .chat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;
+    flex:1;min-height:0;overflow-y:auto;margin-bottom:10px;display:flex;flex-direction:column;gap:10px}
+  .msg{max-width:86%;padding:12px 15px;border-radius:13px;font-size:14.5px;line-height:1.6}
+  .msg.u{align-self:flex-end;background:var(--accent);color:#04110f;font-weight:500;border-bottom-right-radius:4px}
+  .msg.b{align-self:flex-start;background:var(--panel2);border:1px solid var(--line);border-bottom-left-radius:4px}
+  .msg.b b{color:var(--accent)}
+  .chat-in{display:flex;gap:8px}
+  .chat-in input{flex:1;min-width:0;font-size:14.5px;padding:13px 15px}
+  .chat-sug{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .chat-sug span{background:var(--panel2);border:1px solid var(--line);color:var(--mut);padding:8px 13px;
+    border-radius:99px;font-size:12.5px;cursor:pointer;transition:border-color .12s}
+  .chat-sug span:hover{border-color:var(--accent);color:var(--accent)}
+  /* Agenda em bloquinhos por dia */
+  .ag-st{font-size:11px;color:var(--gold);letter-spacing:1px;flex-shrink:0}
+  .agday{background:var(--panel2);border:1px solid var(--line);border-radius:10px;margin-bottom:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+  .agday-h{display:flex;align-items:center;gap:9px;background:rgba(45,212,191,.09);padding:6px 10px;border-bottom:1px solid var(--line)}
+  .agday-num{font-size:20px;font-weight:800;color:var(--accent);line-height:1}
+  .agday-dm{font-size:9px;font-weight:800;color:var(--mut);text-transform:uppercase;letter-spacing:.6px;line-height:1.3}
+  .agev{padding:7px 10px;border-bottom:1px solid var(--line)}
+  .agev:last-child{border-bottom:none}
+  .agev-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .agev-h{font-size:10.5px;font-weight:700;color:var(--txt)}
+  .agev-ev{font-size:11.5px;font-weight:600;margin-top:2px}
+  .agev-ex{font-size:10px;color:var(--mut);margin-top:2px;line-height:1.4}
+  .agday.imp3{border-left:4px solid var(--red)}
+  .agday.imp2{border-left:4px solid var(--gold)}
+  .agday.imp1{border-left:4px solid var(--accent)}
+  /* passados vs futuros na agenda */
+  .agday.passou{opacity:.45;filter:grayscale(.5)}
+  .agday.passou .agev-ex{display:none}
+  .agday.hoje{box-shadow:0 0 0 1px var(--red) inset}
+  .ag-tag{margin-left:auto;font-size:8px;font-weight:800;padding:2px 7px;border-radius:8px;text-transform:uppercase;letter-spacing:.3px;white-space:nowrap}
+  .ag-tag.passou{background:var(--panel);color:var(--mut2);border:1px solid var(--line)}
+  .ag-tag.hoje{background:var(--red);color:#fff}
+  .ag-tag.prox{background:rgba(52,224,127,.18);color:var(--green);border:1px solid rgba(52,224,127,.4)}
+  .ag-leg{display:flex;gap:10px;font-size:9px;color:var(--mut);margin-bottom:8px;flex-wrap:wrap}
+  .ag-leg i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:3px;vertical-align:middle}
+  .ag-leg .d3{background:var(--red)}.ag-leg .d2{background:var(--gold)}.ag-leg .d1{background:var(--accent)}
+  .cen-grid{display:flex;flex-direction:column;gap:8px}
+  .cen{background:var(--panel2);border:1px solid var(--line);border-radius:10px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+  .cen.imp3{border-left:4px solid var(--red)}.cen.imp2{border-left:4px solid var(--gold)}.cen.imp1{border-left:4px solid var(--accent)}
+  .cen-h{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11.5px;font-weight:800;color:var(--gold);background:rgba(247,201,72,.1);padding:7px 10px;border-bottom:1px solid var(--line);line-height:1.3}
+  .cen-body{padding:8px 10px}
+  .cen-ex{font-size:9.5px;color:var(--mut);font-style:italic;margin-bottom:8px;line-height:1.4}
+  .cen-row{font-size:11px;margin-bottom:5px;line-height:1.4;display:flex;gap:5px}
+  .cen-row b{flex-shrink:0}
+  .cen-pq{font-size:9.5px;color:var(--mut);margin-top:8px;border-top:1px solid var(--line);padding-top:7px;line-height:1.45}
+  .chances{display:flex;gap:6px;flex-wrap:wrap}
+  .chance{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--mut);border-radius:7px;padding:5px 10px;cursor:pointer;font-size:11.5px;font-weight:600;transition:border-color .12s;white-space:nowrap}
+  .chance:hover{border-color:var(--accent)}
+  /* ----- Faro flutuante ----- */
+  #faro_fab{position:fixed;right:16px;bottom:16px;width:50px;height:50px;border-radius:50%;
+    background:linear-gradient(145deg,#00d4ff,#0099bb);color:#04110f;font-size:24px;line-height:1;
+    border:none;cursor:pointer;z-index:90;box-shadow:0 8px 22px rgba(0,212,255,.4);padding:0;
+    display:flex;align-items:center;justify-content:center;transition:transform .15s}
+  #faro_fab:hover{transform:scale(1.08)}
+  #faro_panel{position:fixed;right:16px;bottom:78px;width:380px;max-width:calc(100vw - 36px);height:560px;
+    max-height:calc(100vh - 110px);background:var(--bg);border:1px solid var(--line2);border-radius:16px;
+    z-index:91;display:none;flex-direction:column;padding:14px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  #faro_panel.on{display:flex}
+  .faro-head{font-size:14px;display:flex;align-items:center;gap:5px;padding-bottom:10px;
+    margin-bottom:4px;border-bottom:1px solid var(--line)}
+  .faro-head .x{margin-left:auto;cursor:pointer;color:var(--mut);font-size:22px;font-weight:700;line-height:1}
+  @media(max-width:520px){#faro_panel{width:auto;left:12px;right:12px}}
+  /* ----- chips de estratégia no modal do ativo ----- */
+  .bt-strats{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:11px}
+  .bchip{background:var(--panel2);border:1px solid var(--line);color:var(--mut);padding:5px 12px;
+    border-radius:99px;font-size:12.5px;cursor:pointer;transition:.12s}
+  .bchip:hover{border-color:var(--accent);color:var(--accent)}
+  .bchip.on{background:var(--accent);color:#04110f;border-color:var(--accent);font-weight:700}
+  /* ----- densidade: bloquinhos em todo lugar ----- */
+  .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:8px}
+  .pcard{background:linear-gradient(180deg,#18232f,#111924);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:10px;padding:9px 10px;box-shadow:0 2px 8px rgba(0,0,0,.22)}
+  .pcard.up{border-left-color:var(--green)}.pcard.down{border-left-color:var(--red)}
+  .pcard-pl{font-size:18px;font-weight:800;margin:5px 0 1px}
+  .pclose{width:100%;margin-top:7px;padding:5px;font-size:11px;background:var(--panel2);color:var(--txt);border:1px solid var(--line)}
+  .pclose:hover{border-color:var(--red);color:var(--red)}
+  .hgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:7px}
+  .hitem{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+  .hmotivo{font-size:9.5px;color:#c5d0dc;font-style:italic;margin-top:4px;line-height:1.35}
+  .hemo{font-style:normal;color:var(--gold);font-weight:600}
+  /* estatísticas do trader */
+  .stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:5px}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px}
+  .stat-v{font-size:19px;font-weight:800;line-height:1}
+  .stat-l{font-size:9.5px;color:var(--mut);margin-top:5px;line-height:1.3}
+  .stat-l span{color:var(--mut2)}
+  .stat-vd{font-size:11px;line-height:1.5;margin-top:9px;padding:8px 10px;background:var(--panel2);border-left:3px solid var(--gold);border-radius:8px}
+  .emo-wrap{margin-top:11px;border-top:1px solid var(--line);padding-top:10px}
+  .emo-tit{font-size:10.5px;font-weight:700;color:var(--txt);margin-bottom:8px}
+  .emo-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .emo-nm{font-size:10.5px;width:92px;flex-shrink:0}
+  .emo-bar{flex:1;height:7px;background:var(--panel);border:1px solid var(--line);border-radius:5px;overflow:hidden}
+  .emo-bar span{display:block;height:100%;border-radius:5px}
+  .emo-n{font-size:9px;color:var(--mut2);width:22px;text-align:right;flex-shrink:0}
+  .emo-insight{font-size:10.5px;line-height:1.55;margin-top:9px;background:rgba(247,201,72,.07);border:1px solid rgba(247,201,72,.18);border-radius:8px;padding:8px 10px}
+  /* formulário do treino: explicação + valores rápidos + previsão */
+  .cofunc{font-size:11.5px;line-height:1.55;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;margin:-2px 0 12px}
+  .quickamt{display:flex;gap:6px;margin:7px 0 0}
+  .quickamt button{flex:1;background:var(--panel2);color:var(--txt);border:1px solid var(--line);padding:8px 4px;font-size:12px;font-weight:700;border-radius:8px}
+  .quickamt button:hover{border-color:var(--accent);color:var(--accent)}
+  .quickamt button.on{border-color:var(--accent);color:var(--accent);background:rgba(0,212,255,.12);font-weight:800}
+  .quickamt button span{display:block;font-size:9px;color:var(--mut);font-weight:600;margin-top:1px}
+  .quickamt button.on span{color:var(--accent)}
+  .quickamt.qa2 button{font-size:11px;line-height:1.15;padding:6px 3px}
+  .paper-preview{font-size:11.5px;line-height:1.6;background:rgba(45,212,191,.07);border:1px solid rgba(45,212,191,.22);border-radius:9px;padding:9px 11px;margin:11px 0}
+  .paper-preview:empty{display:none}
+  /* ----- plano 3x1 (visual da operação) ----- */
+  .plano3{margin:11px 0}.plano3:empty{display:none}
+  .plano-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .plano-box{border-radius:10px;padding:9px 11px;text-align:center;border:1px solid}
+  .plano-box.risco{background:rgba(255,107,107,.1);border-color:rgba(255,107,107,.35)}
+  .plano-box.alvo{background:rgba(52,224,127,.1);border-color:rgba(52,224,127,.35)}
+  .plano-box .pb-l{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.4px}
+  .plano-box .pb-v{font-size:21px;font-weight:800;font-family:var(--mono);margin-top:3px}
+  .plano-box.risco .pb-v{color:var(--red)}.plano-box.alvo .pb-v{color:var(--green)}
+  .plano-bar{display:flex;height:10px;border-radius:6px;overflow:hidden;margin:8px 0 6px;border:1px solid var(--line)}
+  .plano-bar .pb-r{background:var(--red)}.plano-bar .pb-a{background:var(--green)}
+  .plano-nota{font-size:11px;color:#c5d0dc;line-height:1.5;background:rgba(247,201,72,.07);border:1px solid rgba(247,201,72,.2);border-radius:8px;padding:8px 10px}
+  /* barra de progresso de uma posição aberta: do stop (esq) ao alvo (dir) */
+  .pos-rr{margin-top:7px}
+  .pos-rr-bar{position:relative;height:9px;border-radius:6px;background:linear-gradient(90deg,rgba(255,107,107,.5),rgba(95,125,145,.4) 25%,rgba(52,224,127,.5));border:1px solid var(--line)}
+  .pos-rr-mark{position:absolute;top:50%;width:13px;height:13px;border-radius:50%;background:#fff;border:2px solid var(--bg);transform:translate(-50%,-50%);box-shadow:0 1px 4px rgba(0,0,0,.6)}
+  .pos-rr-ends{display:flex;justify-content:space-between;font-size:9px;margin-top:4px}
+  .pos-rr-ends .e-stop{color:var(--red)}.pos-rr-ends .e-alvo{color:var(--green)}
+  .mblocks2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;align-items:stretch}
+  .mblocks2 .block{margin-bottom:0;height:100%}
+  @media(max-width:620px){.mblocks2{grid-template-columns:1fr}}
+  .ccards{display:grid;grid-template-columns:repeat(auto-fill,minmax(186px,1fr));gap:10px;margin:4px 0 22px}
+  .ccard{background:linear-gradient(180deg,#18232f,#111924);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:11px;padding:11px 13px;box-shadow:0 3px 12px rgba(0,0,0,.25)}
+  .ccard .ci{font-size:20px;line-height:1}
+  .ccard b{display:block;font-size:13px;margin:5px 0 3px;color:var(--txt)}
+  .ccard span{font-size:11.5px;color:var(--mut);line-height:1.45;display:block}
+  /* anel verde/vermelho no avatar conforme o dia */
+  .qav.ring-up{box-shadow:0 0 0 2px var(--green),0 1px 3px rgba(0,0,0,.35)}
+  .qav.ring-down{box-shadow:0 0 0 2px var(--red),0 1px 3px rgba(0,0,0,.35)}
+  /* filtro "só o que mexe muito" */
+  .nbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .nbar .ncat{margin-bottom:0}
+  .forte-tg{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--mut);cursor:pointer;background:var(--panel2);border:1px solid var(--line);padding:5px 11px;border-radius:99px;user-select:none}
+  .forte-tg input{accent-color:var(--red);cursor:pointer;margin:0}
+  /* faixa "como está o mercado hoje" */
+  .mood{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:10px;padding:7px 12px;margin-bottom:8px;font-size:11px;box-shadow:0 2px 8px rgba(0,0,0,.22)}
+  .mood:empty{display:none}
+  .mood-lbl{font-weight:800;font-size:11.5px;white-space:nowrap}
+  .mood-bar{flex:1;min-width:70px;max-width:240px;height:7px;background:var(--red);border-radius:6px;overflow:hidden}
+  .mood-bar>span{display:block;height:100%;background:var(--green);transition:width .4s}
+  .mood-c{color:var(--mut);white-space:nowrap}
+  /* resumo do dia narrado */
+  .resumo{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;padding:8px 13px;margin-bottom:8px;box-shadow:0 2px 8px rgba(0,0,0,.22)}
+  .resumo:empty{display:none}
+  .resumo-h{font-size:11.5px;font-weight:800;margin-bottom:3px}
+  .resumo-txt{font-size:11.5px;color:#c5d0dc;line-height:1.5}
+  /* cabeçalho de mercado — faixa única, estilo fintech */
+  .mkt{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-left:3px solid var(--accent);padding:5px 13px;margin-bottom:6px;box-shadow:0 3px 12px rgba(0,0,0,.26);clip-path:polygon(11px 0,100% 0,100% calc(100% - 11px),calc(100% - 11px) 100%,0 100%,0 11px)}
+  .mkt:empty{display:none}
+  .mkt-main{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+  .mkt-mood{display:flex;align-items:center;gap:10px}
+  .mkt-dot{width:11px;height:11px;border-radius:50%;box-shadow:0 0 9px currentColor;flex-shrink:0}
+  .mkt-lbl{font-size:8px;font-weight:800;letter-spacing:1.4px;color:var(--mut2);text-transform:uppercase}
+  .mkt-word{font-size:17px;font-weight:800;line-height:1.05}
+  .mkt-stats{display:flex;align-items:center;gap:16px}
+  .mkt-st{display:flex;flex-direction:column;align-items:center;line-height:1.05}
+  .mkt-st b{font-size:15px;font-weight:800}
+  .mkt-st span{font-size:8px;color:var(--mut);text-transform:uppercase;letter-spacing:.5px;margin-top:1px}
+  .mkt-bar{width:120px;height:6px;border-radius:6px;background:var(--red);overflow:hidden}
+  .mkt-bar>span{display:block;height:100%;background:var(--green);transition:width .5s}
+  .mkt-evt{margin-left:auto;max-width:360px;display:flex;flex-direction:column;align-items:flex-end;text-align:right;line-height:1.25}
+  .mkt-evt-lbl{font-size:8px;font-weight:800;letter-spacing:1.2px;color:var(--gold);text-transform:uppercase}
+  .mkt-evt b{font-size:12px;color:var(--txt)}
+  .mkt-evt-dt{font-size:10px;color:var(--mut)}
+  .mkt-evt-note{font-size:9.5px;color:var(--gold);line-height:1.35;margin-top:4px;font-weight:500}
+  .mkt-note{font-size:11px;color:var(--mut);margin-top:7px;padding-top:7px;border-top:1px solid var(--line);line-height:1.45}
+  .mkt-main>*{min-width:0}
+  .mkt-evt,.mkt-evt-note,.mkt-note{overflow-wrap:anywhere}
+  @media(max-width:760px){.mkt-evt{margin-left:0}}
+  /* risco em palavras (medidor no ativo) */
+  .risco{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+  .risco-top{font-size:12.5px;margin-bottom:9px}
+  .risco-bar{position:relative;height:9px;border-radius:6px;background:linear-gradient(90deg,var(--green),var(--gold),var(--red))}
+  .risco-mark{position:absolute;top:50%;width:15px;height:15px;border-radius:50%;background:#fff;border:2px solid var(--bg);transform:translate(-50%,-50%);box-shadow:0 1px 5px rgba(0,0,0,.6)}
+  .risco-ends{display:flex;justify-content:space-between;font-size:9.5px;color:var(--mut);margin-top:6px}
+  /* freio "antes de arriscar" */
+  .freio{border-left:3px solid var(--gold);background:linear-gradient(180deg,rgba(247,201,72,.06),var(--panel))}
+  .freio .lbl{color:var(--gold)}
+  .freio-evt{font-size:11.5px;color:var(--gold);background:rgba(247,201,72,.1);border:1px solid rgba(247,201,72,.28);border-radius:8px;padding:7px 10px;margin-bottom:9px;line-height:1.45}
+  .freio-evt:empty{display:none}
+  .freio-line{font-size:12.5px;line-height:1.6;margin-bottom:9px}
+  .freio-rule{font-size:11.5px;color:var(--mut);line-height:1.5;border-top:1px solid var(--line);padding-top:8px}
+  .freio-rule b{color:var(--txt)}
+  /* legenda "como ler" */
+  .leg-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  @media(max-width:560px){.leg-grid{grid-template-columns:1fr}}
+  .leg-it{display:flex;gap:9px;align-items:flex-start;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px 11px;font-size:11.5px;line-height:1.4;color:var(--mut)}
+  .leg-it b{color:var(--txt)}
+  .leg-it>span:first-child{font-size:15px;flex-shrink:0;min-width:20px}
+  .leg-dot{width:14px;height:14px;border-radius:50%;display:inline-block;margin-top:2px}
+  .leg-ring{width:13px;height:13px;border-radius:50%;border:2px solid var(--green);display:inline-block;margin-top:2px;flex-shrink:0}
+</style>
+</head>
+<body>
+<span class="cc-corner tl"></span><span class="cc-corner tr"></span><span class="cc-corner bl"></span><span class="cc-corner br"></span>
+<div class="cc-scanline"></div>
+<div class="wrap">
+  <div class="apphead">
+    <div class="topbar">
+      <h1 class="h1">Projeção de <span>Ações</span><span class="hide-mob"> — Painel Quant</span></h1>
+      <span id="ck_clock" class="ck-clock" title="Quando os preços foram puxados (Yahoo Finance). Cripto quase em tempo real; ações ~15 min de atraso. Análise/velas = fechamento diário.">🕒 —</span>
+      <div class="fontctl">
+        <button onclick="abrirLegenda()" title="Entenda as cores e ícones do painel">🗺️<span class="hide-mob"> Como ler</span></button>
+        <button onclick="setFonte(-1)" title="Diminuir a letra">A−</button>
+        <button onclick="setFonte(1)" title="Aumentar a letra">A+</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ COCKPIT: TUDO NUMA TELA, SEM ABAS, SEM ROLAGEM ============ -->
+  <div class="cockpit">
+    <datalist id="ativos_dl"></datalist>
+    <div class="mkt ck-strip" id="ini_resumo"></div>
+
+    <div class="panel ck-cot"><h2>📊 Cotações <span class="h2sub">— clique pra analisar</span></h2>
+      <div class="cat" id="ini_cat"></div>
+      <div class="watch" id="ini_watch"></div></div>
+
+    <div class="panel ck-best"><h2>🔥 Melhores agora <span class="h2sub">— chances do momento</span></h2><div id="chances_list" class="muted">varrendo…</div></div>
+
+    <div class="ck-news">
+      <div class="panel"><h2>📰 Manchetes de hoje <span class="blk-upd" id="news_upd" title="atualiza sozinho a cada ~5 min">⟳ —</span></h2><div id="ini_news"><div class="muted">carregando…</div></div></div>
+      <div class="panel"><h2>📅 De olho na agenda <span class="h2link" onclick="abrirCenarios()">🔗 quem ganha/perde</span></h2>
+        <div id="agenda_list"><div class="muted">carregando…</div></div></div>
+    </div>
+
+    <div class="panel ck-treino"><h2>💰 Treino <span class="h2sub">— dinheiro de mentira</span></h2>
+      <div id="treino_mini" class="muted">carregando…</div>
+      <button class="treino-open" onclick="abrirTreino()">🎯 Treinar agora</button></div>
+  </div>
+  <!-- elemento oculto: alimenta o "quem ganha/perde" que abre no overlay -->
+  <div id="cenarios_list" class="cen-grid" style="display:none"></div>
+
+</div>
+
+<!-- ============ TREINO (overlay por cima — não é rolagem de tela) ============ -->
+<div class="modal" id="treino_modal"><div class="box" id="treino_box">
+    <span class="x" onclick="fecharTreino()">×</span>
+    <h2 style="margin-bottom:10px">💰 Treino <span style="color:var(--mut);font-size:13px;font-weight:400">— dinheiro de mentira, risco zero</span></h2>
+    <div class="mkt" id="paper_header" style="margin-bottom:12px"></div>
+    <div class="tgrid">
+    <div class="panel">
+      <h2>🛒 Nova operação <span style="color:var(--mut);font-weight:400;text-transform:none">— plano 3 por 1</span></h2>
+      <div class="cofunc">💡 Você <b>arrisca pouco pra tentar ganhar 3x</b>. Ex.: arrisca <b class="neg">R$ 100</b> → se acertar, <b class="pos">+R$ 300</b>; se errar, <b class="neg">−R$ 100</b>. Tudo de mentira.</div>
+
+      <div class="fld" style="margin-bottom:10px"><label>1. O que você quer comprar?</label>
+        <select id="paper_ativo" class="asset" style="width:100%" onchange="updatePaperPreview()"></select></div>
+
+      <div class="fld" style="margin-bottom:6px"><label>2. Quanto quer arriscar? <span class="muted" style="text-transform:none;font-weight:400">— sua banca: <b id="paper_disp">R$ 10.000</b></span></label>
+        <input id="paper_risco" type="number" value="100" oninput="updatePaperPreview()" style="width:100%"></div>
+      <div class="quickamt"><button type="button" onclick="setRisco(50)">R$ 50</button><button type="button" onclick="setRisco(100)">R$ 100</button><button type="button" onclick="setRisco(200)">R$ 200</button><button type="button" onclick="setRisco(500)">R$ 500</button></div>
+
+      <div class="fld" style="margin:11px 0 0"><label>🛑 Tamanho do stop <span class="muted" style="text-transform:none;font-weight:400">— quanto o preço pode cair antes de te tirar</span></label></div>
+      <div class="quickamt qa2" id="stop_btns">
+        <button type="button" data-v="auto" class="on" onclick="setStop('auto')">Auto<br><span>p/ ativo</span></button>
+        <button type="button" data-v="3" onclick="setStop(3)">Apertado<br><span>3%</span></button>
+        <button type="button" data-v="5" onclick="setStop(5)">Normal<br><span>5%</span></button>
+        <button type="button" data-v="8" onclick="setStop(8)">Largo<br><span>8%</span></button>
+        <button type="button" data-v="12" onclick="setStop(12)">Bem largo<br><span>12%</span></button></div>
+
+      <div class="fld" style="margin:11px 0 0"><label>🎯 Alvo (gain) <span class="muted" style="text-transform:none;font-weight:400">— quanto ganhar pra cada 1 de risco</span></label></div>
+      <div class="quickamt" id="rr_btns">
+        <button type="button" data-v="1" onclick="setRR(1)">1 por 1</button>
+        <button type="button" data-v="2" onclick="setRR(2)">2 por 1</button>
+        <button type="button" data-v="3" class="on" onclick="setRR(3)">3 por 1</button>
+        <button type="button" data-v="4" onclick="setRR(4)">4 por 1</button></div>
+
+      <div id="paper_plano" class="plano3"></div>
+
+      <div class="fld" style="margin-bottom:7px"><label>3. Por que está entrando? <span class="muted" style="text-transform:none;font-weight:400">— pro seu diário</span></label>
+        <input id="paper_motivo" placeholder="ex.: rompeu resistência, semáforo verde…" style="width:100%"></div>
+      <div class="fld" style="margin-bottom:11px"><label>4. Como se sente? <span class="muted" style="text-transform:none;font-weight:400">— pro seu diário</span></label>
+        <select id="paper_emocao" style="width:100%"><option value="">—</option><option>😎 Confiante</option><option>😬 Inseguro</option><option>🤑 Empolgado</option><option>🧊 Calmo</option><option>😱 Com medo</option></select></div>
+
+      <button onclick="comprarPaper()" style="width:100%;padding:12px;font-size:14px" id="paper_btn">🟢 Entrar na operação</button>
+      <div class="err" id="paper_err" style="display:none;margin-top:7px"></div>
+    </div>
+
+    <div class="stack">
+      <div class="panel"><h2>📌 O que tenho aberto</h2><div id="paper_pos"></div></div>
+      <div class="panel" id="paper_stats" style="display:none"></div>
+      <div class="panel"><h2>📓 Meu diário <span style="color:var(--mut);font-weight:400;text-transform:none">(o motivo + o resultado = sua escola)</span></h2><div id="paper_hist"><div class="muted">Suas operações aparecem aqui — cada uma vira aprendizado.</div></div></div>
+      <div class="panel" id="real_panel"><h2>🔌 Conta real <span style="color:var(--mut);font-weight:400;text-transform:none">(quando você conectar)</span></h2><div id="real_status" class="muted" style="font-size:10.5px;line-height:1.5">Carregando…</div></div>
+    </div>
+    </div>
+</div></div>
+
+<div class="modal" id="modal"><div class="box" id="modal_box"></div></div>
+
+<!-- ============ FARO (assistente flutuante) ============ -->
+<button id="faro_fab" onclick="toggleFaro()" title="Faro — pergunte qualquer coisa sobre trading">🐺</button>
+<div id="faro_panel">
+  <div class="faro-head">🐺 <b>Faro</b> <span style="color:var(--mut);font-weight:400">· seu parceiro</span><span class="x" onclick="toggleFaro()">×</span></div>
+  <div class="chat" id="chat_msgs"></div>
+  <div class="chat-sug" id="chat_sug"></div>
+  <div class="chat-in">
+    <input id="chat_input" placeholder="Pergunte… ex.: o que é stop? vale a pena comprar PETR4?" onkeydown="if(event.key==='Enter')enviarChat()">
+    <button onclick="enviarChat()">Enviar</button>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+// ---- tamanho da fonte (A+/A−), lembrado entre sessões ----
+let _fonte=parseFloat(localStorage.getItem('pa_fonte')||'1')||1;
+{const fp=parseFloat(new URLSearchParams(location.search).get('fonte')); if(fp>=0.85&&fp<=1.4)_fonte=fp;}
+// zoom muda o tamanho da letra MAS o painel continua preenchendo a tela toda
+// (compensamos a largura/altura do .wrap por 1/zoom — senão sobra faixa preta na lateral/embaixo)
+function aplicaFonte(){
+  const z=_fonte; document.body.style.zoom=z;
+  const w=document.querySelector('.wrap');
+  if(w){ w.style.width=(100/z)+'vw'; w.style.height=(100/z)+'vh'; }
+}
+function setFonte(dir){ _fonte=Math.min(1.4,Math.max(0.85,Math.round((_fonte+dir*0.05)*100)/100)); try{localStorage.setItem('pa_fonte',_fonte);}catch(e){} aplicaFonte(); }
+// ---- atualizar "sem piscar": só troca o HTML se mudou, preservando a rolagem ----
+function _scrollParent(el){ let p=el&&el.parentElement; while(p){ const o=getComputedStyle(p).overflowY; if((o==='auto'||o==='scroll')&&p.scrollHeight>p.clientHeight) return p; p=p.parentElement; } return null; }
+function patchHTML(el, html){ if(!el || el.innerHTML===html) return; const sc=_scrollParent(el); const top=sc?sc.scrollTop:0; el.innerHTML=html; if(sc) sc.scrollTop=top; }
+const pct=x=>x==null?'n/d':(x*100).toFixed(2)+'%';
+const num=(x,d=2)=>x==null?'n/d':Number(x).toFixed(d);
+const money=x=>x==null?'n/d':'US$ '+Number(x).toLocaleString('pt-BR',{maximumFractionDigits:0});
+let charts={};
+
+// ---- catalogo de ativos com nomes amigaveis (grupo -> [[nome, codigo]]) ----
+const ASSETS={
+  "Criptomoedas":[["Bitcoin","BTC-USD"],["Ethereum","ETH-USD"],["Solana","SOL-USD"],
+    ["BNB","BNB-USD"],["XRP (Ripple)","XRP-USD"],["Dogecoin","DOGE-USD"],["Cardano","ADA-USD"],
+    ["Polkadot","DOT-USD"],["Chainlink","LINK-USD"],["Litecoin","LTC-USD"],["Avalanche","AVAX-USD"],
+    ["Tron","TRX-USD"]],
+  "Moedas":[["Dólar → Real","USDBRL=X"],["Euro → Real","EURBRL=X"],["Euro → Dólar","EURUSD=X"],
+    ["Libra → Dólar","GBPUSD=X"],["Iene → Dólar","JPY=X"],["Franco Suíço","CHF=X"],
+    ["Dólar Canadense","CAD=X"],["Dólar Australiano","AUD=X"]],
+  "Ações Brasil":[["Petrobras","PETR4.SA"],["Vale","VALE3.SA"],["Itaú","ITUB4.SA"],
+    ["Banco do Brasil","BBAS3.SA"],["Ambev","ABEV3.SA"],["Magazine Luiza","MGLU3.SA"],
+    ["WEG","WEGE3.SA"],["Bradesco","BBDC4.SA"],["B3","B3SA3.SA"],["Suzano","SUZB3.SA"],
+    ["JBS","JBSS3.SA"],["Ibovespa (índice)","^BVSP"]],
+  "Ações EUA":[["Apple","AAPL"],["Microsoft","MSFT"],["Nvidia","NVDA"],["Tesla","TSLA"],
+    ["Amazon","AMZN"],["Google","GOOGL"],["Meta (Facebook)","META"],["Netflix","NFLX"],
+    ["AMD","AMD"],["Coca-Cola","KO"],["Disney","DIS"],["S&P 500","SPY"]],
+  "Outros":[["Ouro","GLD"],["Prata","SLV"],["Petróleo","USO"],["S&P 500 (EUA)","SPY"],
+    ["Nasdaq","QQQ"],["Dow Jones","DIA"],["Gás Natural","UNG"],["Cobre","CPER"]],
+};
+function fillAssets(){
+  document.querySelectorAll('select.asset').forEach(sel=>{
+    sel.innerHTML='';
+    for(const grupo in ASSETS){
+      const og=document.createElement('optgroup');og.label=grupo;
+      ASSETS[grupo].forEach(([nome,cod])=>{
+        const o=document.createElement('option');o.value=cod;o.textContent=nome;og.appendChild(o);});
+      sel.appendChild(og);
+    }
+    sel.value='BTC-USD';  // padrao amigavel: Bitcoin
+  });
+}
+function fillBusca(){
+  const dl=$('ativos_dl'); if(!dl)return; dl.innerHTML='';
+  for(const g in ASSETS)ASSETS[g].forEach(([nm])=>{const o=document.createElement('option');o.value=nm;dl.appendChild(o);});
+}
+function buscarAtivo(){
+  const v=($('busca').value||'').trim(); if(!v)return;
+  let tk=null;
+  for(const g in ASSETS){const f=ASSETS[g].find(a=>a[0].toLowerCase()===v.toLowerCase()); if(f){tk=f[1];break;}}
+  if(!tk)for(const g in ASSETS){const f=ASSETS[g].find(a=>a[0].toLowerCase().includes(v.toLowerCase())); if(f){tk=f[1];break;}}
+  openAnalyze(tk||v.toUpperCase());
+}
+// transforma tickers B3 (ex.: PETR4) citados em links que abrem a análise
+const linkTickers=s=>(s||'').replace(/\b([A-Z]{4}\d{1,2})\b/g,
+  "<a class=\"tlink\" onclick=\"event.stopPropagation();openAnalyze('$1.SA')\">$1</a>");
+
+// ---- COCKPIT: tudo numa tela só. Sem abas: todos os blocos vivem juntos. ----
+const secVisible=()=>!document.hidden;   // timers rodam enquanto a janela está visível
+// TREINO abre por cima (overlay) — isso NÃO é rolagem de tela
+function abrirTreino(){ $('treino_modal').classList.add('on'); loadPaper(); loadRealStatus(); }
+// clicar "Treinar esse ativo" no modal de análise → abre o MESMO Treino, já com o ativo escolhido
+function treinarAtivo(tk, rrStr){
+  closeModal(); abrirTreino();
+  const sel=$('paper_ativo');
+  if(sel && [...sel.options].some(o=>o.value===tk)) sel.value=tk;
+  let rr=3; if(rrStr){ const m=(''+rrStr).match(/(\d+)\s*$/); if(m) rr=Math.max(1,Math.min(4,parseInt(m[1],10))); }
+  setStop('auto'); setRR(rr); updatePaperPreview();
+  const box=document.querySelector('#treino_modal .box'); if(box) box.scrollTop=0;
+  setTimeout(()=>{const f=$('paper_risco'); if(f){ f.focus(); f.select(); }},80);
+}
+function fecharTreino(){ $('treino_modal').classList.remove('on'); }
+// "Quem ganha / quem perde" (cenários) abre no modal, reusando o que loadAgenda já montou (oculto)
+function abrirCenarios(){
+  const src=$('cenarios_list');
+  const html=(src&&src.innerHTML&&!/muted|carregando/i.test(src.innerHTML))?src.innerHTML:'<div class="muted">Carregando… tente de novo em instantes.</div>';
+  $('modal_box').innerHTML='<span class="x" onclick="closeModal()">×</span>'+
+    '<h2 style="margin-bottom:2px">🔗 Quem ganha e quem perde</h2>'+
+    '<div class="tk2">A relação típica: quando um gatilho acontece, quem tende a subir e quem tende a cair.</div>'+
+    '<div class="cen-grid">'+html+'</div>';
+  $('modal').classList.add('on');
+}
+// ---- Faro flutuante ----
+function toggleFaro(){
+  const p=$('faro_panel'); p.classList.toggle('on');
+  if(p.classList.contains('on')){ setupChat(); setTimeout(()=>$('chat_input').focus(),50); }
+}
+
+// ---- chat do Mentor ----
+let chatHist=[];
+const escapeHtml=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const mdMini=t=>escapeHtml(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>');
+function addMsg(de,texto){
+  const d=document.createElement('div'); d.className='msg '+(de==='user'?'u':'b');
+  d.innerHTML=de==='user'?escapeHtml(texto):mdMini(texto);
+  $('chat_msgs').appendChild(d); $('chat_msgs').scrollTop=$('chat_msgs').scrollHeight; return d;
+}
+async function enviarChat(){
+  const inp=$('chat_input'), msg=(inp.value||'').trim(); if(!msg)return;
+  inp.value=''; addMsg('user',msg); chatHist.push({de:'user',texto:msg});
+  const pensando=addMsg('bot','💭 pensando…');
+  try{
+    const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({mensagem:msg,historico:chatHist})});
+    const d=await r.json(); pensando.remove();
+    const txt=d.resposta||d.error||'Não consegui responder agora.';
+    addMsg('bot',txt); chatHist.push({de:'bot',texto:txt});
+  }catch(e){ pensando.remove(); addMsg('bot','Erro de conexão. Tenta de novo.'); }
+}
+// ---- simulado (paper trading) ----
+const pontos=x=>x==null?'-':Number(x).toLocaleString('pt-BR',{maximumFractionDigits:0});
+const reais=x=>x==null?'-':'R$ '+Number(Math.abs(x)).toLocaleString('pt-BR',{maximumFractionDigits:0});
+async function loadPaper(){
+  try{const d=await(await fetch('/api/paper')).json(); if(!d.error)renderPaper(d);}catch(e){}
+}
+function nomeAtivoPaper(){ const sel=$('paper_ativo'); return (sel&&sel.value)?(nameOf(sel.value)||sel.value):'o ativo'; }
+let paperStop='auto', paperRR=3;
+function stopPctDe(tk){ if(/-USD$/.test(tk||''))return 8; if(/=X$/.test(tk||''))return 2; return 5; }
+function _markBtns(id,v){ const b=$(id); if(!b)return; b.querySelectorAll('button').forEach(x=>x.classList.toggle('on', x.dataset.v===String(v))); }
+function setStop(v){ paperStop=v; _markBtns('stop_btns',v); updatePaperPreview(); }
+function setRR(v){ paperRR=Number(v); _markBtns('rr_btns',v); updatePaperPreview(); }
+function updatePaperPreview(){
+  const el=$('paper_plano'); if(!el) return;
+  const r=Number($('paper_risco').value)||0, nm=nomeAtivoPaper();
+  if(r<=0){ el.innerHTML=''; return; }
+  const ganho=r*paperRR;
+  const tk=$('paper_ativo')?$('paper_ativo').value:'';
+  const effStop = paperStop==='auto'? stopPctDe(tk) : paperStop;
+  const empate=Math.round(100/(1+paperRR));
+  el.innerHTML=
+    `<div class="plano-row">`+
+      `<div class="plano-box risco"><div class="pb-l">🛑 Se der errado</div><div class="pb-v">−${reais(r)}</div></div>`+
+      `<div class="plano-box alvo"><div class="pb-l">🎯 Se der certo · ${paperRR}x1</div><div class="pb-v">+${reais(ganho)}</div></div>`+
+    `</div>`+
+    `<div class="plano-bar"><span class="pb-r" style="flex:1"></span><span class="pb-a" style="flex:${paperRR}"></span></div>`+
+    `<div class="plano-nota">Arrisca <b>${reais(r)}</b> em <b>${escapeHtml(nm)}</b> pra tentar <b class="pos">+${reais(ganho)}</b>. Stop a <b>${effStop}%</b>${paperStop==='auto'?' (auto pro ativo)':''} — o preço pode cair ${effStop}% antes de te tirar. Com ${paperRR}x1, acertando só <b>${empate}%</b> você já empata.</div>`;
+}
+function setRisco(v){ const i=$('paper_risco'); if(i){ i.value=v; updatePaperPreview(); } }
+function renderPaper(d){
+  const lt=d.lucro_total, sgn=x=>x>=0?'+':'−';
+  const lc=lt>=0?'pos':'neg';
+  const mc=lt>0?'var(--green)':lt<0?'var(--red)':'var(--gold)';
+  const ph=$('paper_header'); if(ph) ph.style.borderLeftColor=mc;
+  const dsp=$('paper_disp'); if(dsp) dsp.textContent=reais(d.caixa);
+  updatePaperPreview();
+  // mini-bloco do treino no cockpit (banca/P&L/abertas) — em R$
+  const tm=$('treino_mini');
+  if(tm) tm.innerHTML=
+    `<div class="tmini-row"><span>💰 Banca</span><b>${reais(d.patrimonio)}</b></div>`+
+    `<div class="tmini-row"><span>📈 Ganho/perda</span><b class="${lc}">${sgn(lt)}${reais(lt)}</b></div>`+
+    `<div class="tmini-row"><span>📌 Abertas</span><b>${d.posicoes.length}</b></div>`;
+  patchHTML($('paper_header'),
+    `<div class="mkt-main">`+
+      `<div class="mkt-mood"><span class="mkt-dot" style="background:${mc};color:${mc}"></span>`+
+        `<div><div class="mkt-lbl">Treino · sua banca</div><div class="mkt-word">${reais(d.patrimonio)}</div></div></div>`+
+      `<div class="mkt-stats">`+
+        `<div class="mkt-st"><b class="${lc}">${sgn(lt)}${reais(lt)}</b><span>ganho/perda</span></div>`+
+        `<div class="mkt-st"><b>${reais(d.caixa)}</b><span>livre</span></div></div>`+
+      `<div style="margin-left:auto"><button class="treset" onclick="resetPaper()">↺ recomeçar</button></div>`+
+    `</div>`);
+  // ===== estatísticas em R$, com a lição do 3x1 =====
+  const sp=$('paper_stats');
+  if(sp){
+    if(!d.stats){ sp.style.display='none'; }
+    else {
+      const s=d.stats, empate=s.empate_em||25;
+      let vd;
+      if(s.n<8) vd=['🌱',`Ainda são poucas operações (${s.n}) pra concluir algo. Treine até umas 15–20 fechadas — só aí o número vira aprendizado, não sorte.`,'var(--gold)'];
+      else if(s.win_rate>=empate && s.resultado_total>=0) vd=['✅',`No lucro (${sgn(s.resultado_total)}${reais(s.resultado_total)}). Acertando ${s.win_rate}% e operando 3x1, o jogo está a seu favor (precisa só de ${empate}%). Mantenha a disciplina.`,'var(--green)'];
+      else if(s.resultado_total<0) vd=['🔴',`No vermelho (−${reais(s.resultado_total)}). Você acerta ${s.win_rate}%, abaixo dos ${empate}% que o 3x1 precisa pra empatar. Olhe seu diário: respeitou o stop? Entrou por impulso?`,'var(--red)'];
+      else vd=['🟡',`No limite. Com 3x1 basta acertar ~${empate}% pra ganhar — você está em ${s.win_rate}%. Foque em entradas melhores.`,'var(--gold)'];
+      // 🪞 espelho emoção -> resultado
+      let espelho='';
+      if(s.por_emocao && s.por_emocao.length>=2){
+        const rows=s.por_emocao.map(e=>{
+          const c=e.win>=55?'pos':e.win<=35?'neg':'', cor=e.win>=55?'var(--green)':e.win<=35?'var(--red)':'var(--gold)';
+          return `<div class="emo-row"><span class="emo-nm">${escapeHtml(e.emocao)}</span><div class="emo-bar"><span style="width:${e.win}%;background:${cor}"></span></div><b class="${c}" style="font-size:11px;width:30px;text-align:right">${e.win}%</b><span class="emo-n">${e.n}x</span></div>`;
+        }).join('');
+        const melhor=s.por_emocao[0], pior=s.por_emocao[s.por_emocao.length-1];
+        let insight='';
+        if(melhor.emocao!==pior.emocao && (melhor.win-pior.win)>=20)
+          insight=`<div class="emo-insight">📌 <b>Seu padrão:</b> você acerta mais quando entra <b style="color:var(--green)">${escapeHtml(melhor.emocao)}</b> (${melhor.win}%) e erra mais quando entra <b style="color:var(--red)">${escapeHtml(pior.emocao)}</b> (${pior.win}%).${/empolg|medo|inseg/i.test(pior.emocao)?' Entrar no impulso/emoção te custa caro — esse é o ajuste nº 1.':''}</div>`;
+        espelho=`<div class="emo-wrap"><div class="emo-tit">🪞 Acerto por emoção <span style="color:var(--mut);font-weight:400;text-transform:none">(como você se sentiu ao entrar)</span></div>${rows}${insight}</div>`;
+      }
+      patchHTML(sp,
+        `<h2>📊 Meu desempenho <span style="color:var(--mut);font-weight:400;text-transform:none">(${s.n} operações fechadas)</span></h2>`+
+        `<div class="stats-grid">`+
+          `<div class="stat"><div class="stat-v ${s.win_rate>=empate?'pos':'neg'}">${s.win_rate}%</div><div class="stat-l">Taxa de acerto<br><span>${s.acertos} de ${s.n} · 3x1 empata em ${empate}%</span></div></div>`+
+          `<div class="stat"><div class="stat-v ${s.resultado_total>=0?'pos':'neg'}">${sgn(s.resultado_total)}${reais(s.resultado_total)}</div><div class="stat-l">Resultado total<br><span>soma de tudo</span></div></div>`+
+          `<div class="stat"><div class="stat-v pos">+${reais(s.melhor)}</div><div class="stat-l">Melhor trade<br><span>seu maior ganho</span></div></div>`+
+          `<div class="stat"><div class="stat-v neg">−${reais(s.pior)}</div><div class="stat-l">Pior trade<br><span>sua maior perda</span></div></div>`+
+        `</div>`+
+        `<div class="stat-vd" style="border-left-color:${vd[2]}"><b style="color:${vd[2]}">${vd[0]} Veredito:</b> ${vd[1]}</div>`+
+        espelho);
+      sp.style.display='';
+    }
+  }
+  // posições abertas — em R$, com a barra do stop ao alvo (3x1)
+  if(!d.posicoes.length){
+    patchHTML($('paper_pos'),'<div class="muted">Nada aberto ainda. Faça sua primeira operação no quadro acima 👆 — sem medo, é treino.</div>');
+  }else{
+    patchHTML($('paper_pos'),'<div class="pgrid">'+d.posicoes.map(p=>{
+      const cls=p.pl_valor>=0?'pos':'neg';
+      const av=p.bateu==='alvo'?'🎯 bateu o alvo! feche pra garantir':p.bateu==='stop'?'🛑 bateu o stop':'';
+      const prog=p.progresso!=null?p.progresso:50;
+      const rr=`<div class="pos-rr"><div class="pos-rr-bar"><span class="pos-rr-mark" style="left:${prog}%"></span></div>`+
+        `<div class="pos-rr-ends"><span class="e-stop">🛑 −${reais(p.risco)}</span><span class="e-alvo">🎯 +${reais(p.alvo_valor)}</span></div></div>`;
+      return `<div class="pcard ${p.pl_valor>=0?'up':'down'}">
+        <div class="acell">${avatar(p.ticker,null,'sm')}<b>${nameOf(p.ticker)}</b></div>
+        ${av?`<div class="muted" style="font-size:10px;margin-top:2px">${av}</div>`:''}
+        <div class="pcard-pl ${cls}">${sgn(p.pl_valor)}${reais(p.pl_valor)}</div>
+        <div class="muted" style="font-size:10px">agora ${p.pl_pct>=0?'+':''}${p.pl_pct}%</div>
+        ${rr}
+        ${p.motivo?`<div class="hmotivo">"${escapeHtml(p.motivo)}"${p.emocao?' <span class="hemo">'+escapeHtml(p.emocao)+'</span>':''}</div>`:''}
+        <button class="pclose" onclick="fecharPaper('${p.ticker}')">Fechar agora</button></div>`;}).join('')+'</div>');
+  }
+  // diário (histórico) em R$
+  patchHTML($('paper_hist'),(d.historico&&d.historico.length)?'<div class="hgrid">'+d.historico.slice(0,8).map(h=>{
+    const ic=h.acao==='compra'?'🟢':'🔴';
+    const res=h.resultado!=null?` <b class="${h.resultado>=0?'pos':'neg'}">${sgn(h.resultado)}${reais(h.resultado)}</b>`:'';
+    const det=h.acao==='compra'?`arriscou ${reais(h.risco)}`:(h.desfecho==='alvo'?'🎯 bateu o alvo':h.desfecho==='stop'?'🛑 bateu o stop':'saiu na mão');
+    return `<div class="hitem"><div class="acell">${avatar(h.ticker,null,'sm')}<b>${nameOf(h.ticker)}</b><span style="margin-left:auto;font-size:9px;color:var(--mut)">${h.acao==='compra'?'abriu':'fechou'}</span></div>
+      ${h.motivo?`<div class="hmotivo">"${escapeHtml(h.motivo)}"${h.emocao?' <span class="hemo">'+escapeHtml(h.emocao)+'</span>':''}</div>`:''}
+      <div class="muted" style="font-size:10px;margin-top:3px">${ic} ${det}${res} · ${h.quando}</div></div>`;
+  }).join('')+'</div>':'<div class="muted">Nenhuma ainda.</div>');
+}
+async function comprarPaper(){
+  $('paper_err').style.display='none';
+  try{
+    const r=await fetch('/api/paper/comprar',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ticker:$('paper_ativo').value,risco:Number($('paper_risco').value),
+        stop_pct: paperStop==='auto'? null : paperStop/100, rr: paperRR,
+        motivo:$('paper_motivo').value,emocao:$('paper_emocao').value})});
+    const d=await r.json(); if(d.error)throw Error(d.error); $('paper_motivo').value=''; $('paper_emocao').value=''; renderPaper(d);
+  }catch(e){$('paper_err').textContent='Erro: '+e.message;$('paper_err').style.display='block';}
+}
+async function fecharPaper(tk){
+  try{const r=await fetch('/api/paper/fechar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:tk})});
+    const d=await r.json(); if(!d.error)renderPaper(d);}catch(e){}
+}
+async function resetPaper(){
+  if(!confirm('Recomeçar o treino? Zera tudo e volta pra R$ 10.000 de banca.'))return;
+  try{const d=await(await fetch('/api/paper/reset',{method:'POST'})).json(); if(!d.error)renderPaper(d);}catch(e){}
+}
+async function comprarPaperDireto(tk,stop,alvo){
+  const motivo=prompt('📓 Pro seu diário: por que está entrando nesse ativo?')||'';
+  try{
+    const r=await fetch('/api/paper/comprar',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ticker:tk,risco:100,motivo:motivo})});
+    const d=await r.json(); if(d.error)throw Error(d.error);
+    closeModal(); alert('✅ Operação aberta no treino: arriscando R$ 100 em '+nameOf(tk)+' (alvo +R$ 300, plano 3x1). Veja no 💰 Treino.');
+  }catch(e){alert('Não consegui abrir no treino: '+e.message);}
+}
+setInterval(()=>{if(!document.hidden && secVisible('simulado'))loadPaper();},20000);
+// ---- conta real: status seguro (nasce desligada; nada dispara ordem sem armar) ----
+async function loadRealStatus(){
+  const el=$('real_status'); if(!el)return;
+  try{
+    const s=await(await fetch('/api/real/status')).json();
+    if(s.error){el.textContent='—';return;}
+    if(!s.cripto_conectado && !s.b3_conectado){
+      el.innerHTML='🔒 <b>Não conectada</b> — está tudo pronto no servidor, em <b style="color:var(--green)">modo treino seguro</b>. '+
+        'Pra ligar dinheiro real um dia, siga o <b>CONTA_REAL_ROADMAP.md</b> (configura o <code>secrets.env</code>). '+
+        'Nenhuma ordem dispara sem você armar — são 3 travas.';
+      return;
+    }
+    const tags=[]; if(s.cripto_conectado)tags.push('Cripto'); if(s.b3_conectado)tags.push('B3');
+    const modo=s.pronto_para_ordem?'<b style="color:var(--red)">⚠️ MODO REAL ARMADO</b>':'<b style="color:var(--green)">só leitura (seguro)</b>';
+    let html=`Conectada: <b>${tags.join(' · ')}</b> — ${modo}. Teto/ordem: R$ ${s.teto_ordem}.`;
+    try{
+      const c=await(await fetch('/api/real/conta')).json();
+      if(c.cripto&&c.cripto.saldos){const sal=Object.entries(c.cripto.saldos).slice(0,6).map(([k,v])=>k+': '+v).join(' · '); html+=`<div style="margin-top:6px">💰 ${escapeHtml(c.cripto.exchange)}: ${escapeHtml(sal)||'—'}</div>`;}
+      if(c.b3){html+=`<div style="margin-top:6px">💰 B3: saldo R$ ${c.b3.saldo} · patrimônio R$ ${c.b3.patrimonio}</div>`;}
+      if(c.erros&&c.erros.length)html+=`<div class="muted" style="margin-top:4px">${escapeHtml(c.erros.join(' | '))}</div>`;
+    }catch(e){}
+    el.innerHTML=html;
+  }catch(e){el.textContent='—';}
+}
+
+function setupChat(){
+  if($('chat_msgs').childElementCount) return;
+  addMsg('bot','Opa, Wesley! 🐺 Sou o **Faro**, seu parceiro de trading. Pergunta o que quiser — sobre um ativo, um conceito, ou como dar os primeiros passos. Tô aqui pra te ajudar a decidir com a cabeça, não no impulso.');
+  const sug=['O que é stop loss?','Vale a pena comprar PETR4 agora?','Como começar com pouco dinheiro?','Quais as melhores chances de hoje?'];
+  $('chat_sug').innerHTML=sug.map(s=>`<span onclick="$('chat_input').value=this.textContent;enviarChat()">${s}</span>`).join('');
+}
+// (sem abas no cockpit — navegação por sobreposição: modal de análise + overlay do treino)
+
+// ---- notícias & agenda ----
+const NEWS_CATS=[['tudo','Tudo'],['acoes_br','Ações BR'],['cripto','Cripto'],['macro','Dólar & Macro']];
+let newsCat='tudo', newsLoaded=false, agendaLoaded=false, soForte=false;
+function aplicarForte(){ soForte=$('so_forte').checked; loadNews(); loadAgenda(); }
+function setupNewsChips(){
+  $('news_cat').innerHTML='';
+  NEWS_CATS.forEach(([v,lbl])=>{
+    const b=document.createElement('button');b.textContent=lbl;if(v===newsCat)b.className='on';
+    b.onclick=()=>{newsCat=v;setupNewsChips();loadNews();};$('news_cat').appendChild(b);
+  });
+}
+function impactoHtml(imp){
+  if(!imp) return '';
+  if(imp.direcao==='neutra') return `<div class="imp neu">📌 ${imp.tema} — fique de olho.</div>`;
+  let s=[];
+  if(imp.sobe) s.push(`<span style="color:var(--green)">📈 sobe: ${linkTickers(imp.sobe)}</span>`);
+  if(imp.cai) s.push(`<span style="color:var(--red)">📉 cai: ${linkTickers(imp.cai)}</span>`);
+  return `<div class="imp">${s.join('<br>')}${imp.validacao?valHtml(imp.validacao):''}</div>`;
+}
+function valHtml(v){
+  const sinal=(v.var_pct>=0?'+':'')+v.var_pct+'%';
+  const m={bateu:['✅ bateu','var(--green)'],errou:['❌ errou','var(--red)'],cedo:['⏳ cedo p/ dizer','var(--mut)']}[v.veredito]||['',''];
+  return `<br><span style="color:var(--mut)">📊 no gráfico: <b>${v.ticker}</b> <b style="color:${m[1]}">${sinal} ${m[0]}</b></span>`;
+}
+function newsCard(n){
+  const dir=n.impacto&&n.impacto.direcao;
+  const cls=dir==='alta'?'up':dir==='baixa'?'down':'neu';
+  const link=/^https?:\/\//.test(n.link||'')?n.link:'#';
+  return `<div class="nitem ${cls}"><a class="nlink" href="${escapeHtml(link)}" target="_blank" rel="noopener">
+      <div class="src">${escapeHtml(n.fonte)}</div><div class="tit">${escapeHtml(n.titulo)}</div>
+      <div class="tm">🕒 ${escapeHtml(n.quando)}</div></a>${impactoHtml(n.impacto)}</div>`;
+}
+function renderNewsGrid(noticias){
+  const host=$('news_list');
+  const w=host.clientWidth||900;
+  const ncols=Math.max(2,Math.min(5,Math.floor(w/200)));
+  const cols=Array.from({length:ncols},()=>[]);
+  noticias.forEach((n,i)=>cols[i%ncols].push(n));   // distribui em colunas
+  patchHTML(host, cols.map(col=>'<div class="ncol">'+col.map(newsCard).join('')+'</div>').join(''));
+}
+async function loadNews(){
+  if(!$('news_list').querySelector('.nitem')) $('news_list').innerHTML='<div class="muted">Carregando notícias…</div>';
+  try{
+    const d=await(await fetch('/api/news?cat='+newsCat)).json();
+    if(d.error)throw Error(d.error);
+    let lista=d.noticias||[];
+    if(soForte) lista=lista.filter(n=>n.impacto&&(n.impacto.direcao==='alta'||n.impacto.direcao==='baixa'));
+    if(!lista.length){$('news_list').innerHTML='<div class="muted">'+(soForte?'Nenhuma notícia de impacto forte agora.':'Nenhuma notícia nesse filtro agora.')+'</div>';return;}
+    renderNewsGrid(lista);
+  }catch(e){$('news_list').innerHTML='<div class="err" style="display:block">Não consegui carregar as notícias: '+e.message+'</div>';}
+}
+async function loadAgenda(){
+  try{
+    const d=await(await fetch('/api/agenda')).json();
+    if(d.error)throw Error(d.error);
+    const dias={};
+    (soForte?d.agenda.filter(e=>(e.impacto||0)>=3):d.agenda).forEach(e=>{(dias[e.data]=dias[e.data]||[]).push(e);});   // agrupa por dia
+    const DOW=['dom','seg','ter','qua','qui','sex','sáb'];
+    const MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+    const LEG='<div class="ag-leg"><span><i class="d3"></i>mexe muito</span><span><i class="d2"></i>médio</span><span><i class="d1"></i>leve</span></div>';
+    const _ds=Object.keys(dias).sort();
+    const _ord=[..._ds.filter(dt=>!dias[dt][0].passou), ..._ds.filter(dt=>dias[dt][0].passou)];  // futuros primeiro; passados (apagados) no fim
+    const proxData=_ord.find(dt=>{const e=dias[dt][0];return !e.passou && !e.hoje;});   // 1º evento que ainda vem
+    patchHTML($('agenda_list'),_ds.length?LEG+_ord.map(data=>{
+      const [Y,M,D]=data.split('-').map(Number), wd=new Date(Y,M-1,D).getDay();
+      const maxImp=Math.max(...dias[data].map(e=>e.impacto||1));
+      const e0=dias[data][0], passou=!!e0.passou, ehoje=!!e0.hoje;
+      const tag = passou?'<span class="ag-tag passou">✓ já passou</span>'
+                : ehoje?'<span class="ag-tag hoje">🔴 hoje</span>'
+                : data===proxData?'<span class="ag-tag prox">👈 próximo</span>':'';
+      const cab=`<div class="agday-h"><span class="agday-num">${String(D).padStart(2,'0')}</span><span class="agday-dm">${DOW[wd]}<br>${MES[M-1]}</span>${tag}</div>`;
+      const evs=dias[data].map(e=>
+        `<div class="agev"><div class="agev-top"><span class="agev-h">🕒 ${e.hora}</span><span class="ag-st">${'★'.repeat(e.impacto)}</span></div>
+          <div class="agev-ev">${e.pais} ${e.evento}${e.aprox?' <span style="color:var(--mut);font-weight:400">(aprox.)</span>':''}</div>
+          <div class="agev-ex">${e.explicacao}</div>
+          ${e.afeta?`<div class="agev-ex" style="color:var(--gold)">💥 ${e.afeta}</div>`:''}</div>`).join('');
+      return `<div class="agday imp${maxImp}${passou?' passou':''}${ehoje?' hoje':''}">${cab}${evs}</div>`;
+    }).join(''):'<div class="muted">Nada de impacto forte na agenda agora.</div>');
+    if(d.cenarios) patchHTML($('cenarios_list'),(soForte?d.cenarios.filter(c=>(c.impacto||0)>=3):d.cenarios).map(c=>
+      `<div class="cen imp${c.impacto||1}"><div class="cen-h"><span>${c.emoji} ${c.gatilho}</span><span class="ag-st">${'★'.repeat(c.impacto||1)}</span></div>
+        <div class="cen-body">
+          <div class="cen-ex">ex.: ${c.exemplo}</div>
+          <div class="cen-row">📈 <b style="color:var(--green)">sobe:</b> <span>${linkTickers(c.sobe)}</span></div>
+          ${c.cai&&c.cai!=='—'?`<div class="cen-row">📉 <b style="color:var(--red)">cai:</b> <span>${linkTickers(c.cai)}</span></div>`:''}
+          <div class="cen-pq">💡 ${c.porque}</div>
+        </div></div>`).join(''));
+  }catch(e){$('agenda_list').innerHTML='<div class="muted">Não consegui carregar a agenda agora.</div>';}
+}
+function ensureNews(){
+  if(!newsLoaded){setupNewsChips();loadNews();newsLoaded=true;}
+  if(!agendaLoaded){loadAgenda();agendaLoaded=true;}
+}
+
+// ---- charts ----
+function lineChart(cv,labels,datasets){
+  charts[cv]&&charts[cv].destroy();
+  charts[cv]=new Chart($(cv),{type:'line',data:{labels,datasets},options:{responsive:true,
+    interaction:{mode:'index',intersect:false},plugins:{legend:{labels:{color:'#8b98a9',boxWidth:12}}},
+    scales:{x:{ticks:{color:'#5b6776',maxTicksLimit:8},grid:{color:'#161e29'}},
+            y:{ticks:{color:'#5b6776'},grid:{color:'#161e29'}}}}});
+}
+function card(k,v,cls='',hint=''){return `<div class="card"><div class="k">${k}</div><div class="v ${cls}">${v}</div>${hint?`<div class="hint">${hint}</div>`:''}</div>`;}
+const sign=x=>x==null?'':(x>=0?'pos':'neg');
+
+// ---------- TELA INÍCIO (estilo corretora) ----------
+const CUR=tk=>/(\.SA|-BRL|BRL=X)$/.test(tk)?'R$':/=X$/.test(tk)?'':'US$';
+const cssId=tk=>tk.replace(/[^a-zA-Z0-9]/g,'_');
+const nameOf=tk=>{for(const g in ASSETS){const f=ASSETS[g].find(a=>a[1]===tk);if(f)return f[0];}return tk;};
+let iniGroup=Object.keys(ASSETS)[0];
+{const g=localStorage.getItem('pa_grupo'); if(g && ASSETS[g]) iniGroup=g;}
+
+function setupInicio(){
+  const cat=$('ini_cat');cat.innerHTML='';
+  Object.keys(ASSETS).forEach(g=>{
+    const b=document.createElement('button');b.textContent=g;if(g===iniGroup)b.className='on';
+    b.onclick=()=>{iniGroup=g;try{localStorage.setItem('pa_grupo',g);}catch(e){}setupInicio();};cat.appendChild(b);
+  });
+  renderWatch();
+}
+let lastPrices={};
+const _PALETA=['#f7931a','#627eea','#26a17b','#2775ca','#e84142','#8247e5','#0033ad','#f3ba2f',
+  '#00aae4','#c2a633','#ff007a','#1aab9b','#e6007a','#ff6b35','#16c784','#3c9aff'];
+function corAtivo(s){let h=0;for(let i=0;i<s.length;i++)h=h*31+s.charCodeAt(i);return _PALETA[Math.abs(h)%_PALETA.length];}
+function inicial(s){return (s.replace(/[^A-Za-zÀ-ÿ0-9]/g,'')[0]||'?').toUpperCase();}
+// ---- logos reais (empresa/moeda). Cripto: ícones por símbolo; ações: logo por domínio. ----
+const LOGO_DOM={
+  "PETR4.SA":"petrobras.com.br","VALE3.SA":"vale.com","ITUB4.SA":"itau.com.br","BBAS3.SA":"bb.com.br",
+  "ABEV3.SA":"ri.ambev.com.br","MGLU3.SA":"magazineluiza.com.br","WEGE3.SA":"weg.net","BBDC4.SA":"bradesco.com.br",
+  "B3SA3.SA":"b3.com.br","SUZB3.SA":"suzano.com.br","JBSS3.SA":"jbs.com.br",
+  "AAPL":"apple.com","MSFT":"microsoft.com","NVDA":"nvidia.com","TSLA":"tesla.com","AMZN":"amazon.com",
+  "GOOGL":"google.com","META":"meta.com","NFLX":"netflix.com","AMD":"amd.com","KO":"coca-cola.com","DIS":"disney.com",
+  "JNJ":"jnj.com","XOM":"exxonmobil.com","SPY":"ssga.com","QQQ":"invesco.com",
+};
+function logoUrl(tk){
+  if(/-USD$/.test(tk)) return '/static/icons/crypto/'+tk.replace('-USD','').toLowerCase()+'.svg';
+  return LOGO_DOM[tk] ? '/static/icons/logo/'+LOGO_DOM[tk]+'.ico' : null;
+}
+// avatar do ativo: logo real, com retorno automático pra letra colorida se o logo não carregar
+function avatar(tk,nm,cls){
+  nm=nm||nameOf(tk);
+  const base=`<span class="qav${cls?' '+cls:''}" style="background:${corAtivo(nm)}">`;
+  const u=logoUrl(tk);
+  return u ? `${base}<img src="${u}" loading="lazy" onerror="this.remove()" alt="">${inicial(nm)}</span>`
+           : `${base}${inicial(nm)}</span>`;
+}
+// "chip" do ativo (avatar + nome amigável) p/ usar nas tabelas das outras abas
+function chip(tk){return `<span class="acell">${avatar(tk,null,'sm')}<b>${nameOf(tk)}</b></span>`;}
+function renderWatch(){
+  $('ini_watch').innerHTML=ASSETS[iniGroup].map(([nm,tk])=>
+    `<div class="quote" id="q_${cssId(tk)}" onclick="openAnalyze('${tk}')">
+       <span class="qid">${avatar(tk,nm,'sm')}<span class="nm">${nm}</span></span>
+       <span class="pr" id="pr_${cssId(tk)}">…</span>
+       <span class="ch" id="ch_${cssId(tk)}"></span>
+     </div>`).join('');
+  refreshQuotes(false);
+}
+function drawSpark(id,data,color){
+  const c=document.getElementById(id); if(!c||!data||data.length<2)return;
+  const w=c.width=c.offsetWidth||60, h=c.height=c.offsetHeight||16, pad=2;
+  const ctx=c.getContext('2d'); ctx.clearRect(0,0,w,h);
+  const mn=Math.min(...data), mx=Math.max(...data), rng=(mx-mn)||1;
+  const xy=i=>[pad+(w-2*pad)*i/(data.length-1), h-pad-(h-2*pad)*(data[i]-mn)/rng];
+  ctx.beginPath(); data.forEach((v,i)=>{const [x,y]=xy(i); i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  const grad=ctx.createLinearGradient(0,0,0,h); grad.addColorStop(0,color+'55'); grad.addColorStop(1,color+'00');
+  ctx.lineTo(w-pad,h-pad); ctx.lineTo(pad,h-pad); ctx.closePath(); ctx.fillStyle=grad; ctx.fill();
+  ctx.beginPath(); data.forEach((v,i)=>{const [x,y]=xy(i); i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.strokeStyle=color; ctx.lineWidth=1.6; ctx.stroke();
+}
+async function refreshQuotes(comSpark){
+  const tks=ASSETS[iniGroup].map(a=>a[1]);
+  try{
+    const q=await(await fetch('/api/quotes?tickers='+encodeURIComponent(tks.join(',')))).json();
+    let nUp=0,nDown=0;
+    tks.forEach(tk=>{
+      const pr=$('pr_'+cssId(tk)),ch=$('ch_'+cssId(tk));if(!pr)return;
+      const d=q[tk]||{};
+      if(d.price==null){pr.textContent='—';ch.textContent='';return;}
+      // flash quando o preço muda
+      const ant=lastPrices[tk];
+      if(ant!=null && d.price!==ant){
+        const card=$('q_'+cssId(tk)), cls=d.price>ant?'fup':'fdn';
+        if(card){card.classList.remove('fup','fdn');void card.offsetWidth;card.classList.add(cls);}
+      }
+      lastPrices[tk]=d.price;
+      pr.textContent=CUR(tk)+' '+d.price.toLocaleString('pt-BR');
+      const up=d.change_pct>=0;
+      const qc=$('q_'+cssId(tk));
+      if(qc && d.change_pct!=null){
+        qc.classList.toggle('up',up);qc.classList.toggle('down',!up);
+        const av=qc.querySelector('.qav');
+        if(av){av.classList.toggle('ring-up',up);av.classList.toggle('ring-down',!up);}
+        if(up)nUp++;else nDown++;
+      }
+      ch.textContent=(up?'▲':'▼')+Math.abs(d.change_pct)+'%';
+      ch.className='ch '+(up?'pos':'neg');
+    });
+    renderMood(nUp,nDown);
+    marcarHora();
+  }catch(e){}
+}
+// ---- carimbo de data/hora: mostra QUANDO os preços foram puxados (atualiza a cada refresh) ----
+function marcarHora(){
+  const el=$('ck_clock'); if(!el) return;
+  const d=new Date();
+  const z=n=>String(n).padStart(2,'0');
+  const data=`${z(d.getDate())}/${z(d.getMonth()+1)}/${d.getFullYear()}`;
+  const hora=`${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
+  el.innerHTML=`🕒 <b>${hora}</b> · ${data}`;
+}
+function renderMood(up,down){
+  const el=$('ini_mood'); if(!el)return;
+  const tot=up+down; if(!tot){el.innerHTML='';return;}
+  const pctUp=Math.round(up/tot*100);
+  const m=pctUp>=65?['Mercado animado','var(--green)']:pctUp<=35?['Mercado pesado','var(--red)']:['Mercado misto','var(--gold)'];
+  el.innerHTML=`<span class="mood-lbl" style="color:${m[1]}">● ${m[0]}</span>`+
+    `<span class="mood-bar"><span style="width:${pctUp}%"></span></span>`+
+    `<span class="mood-c"><b class="pos">▲ ${up}</b> subindo · <b class="neg">▼ ${down}</b> caindo <span style="opacity:.7">· ${iniGroup}</span></span>`;
+}
+const RESUMO_BASKET=['BTC-USD','ETH-USD','SOL-USD','PETR4.SA','VALE3.SA','ITUB4.SA','ABEV3.SA','MGLU3.SA','AAPL','NVDA','TSLA','MSFT','^BVSP','USDBRL=X'];
+async function loadResumo(){
+  const el=$('ini_resumo'); if(!el)return;
+  try{
+    const q=await(await fetch('/api/quotes?tickers='+encodeURIComponent(RESUMO_BASKET.join(',')))).json();
+    let up=0,down=0,best=null,worst=null;
+    RESUMO_BASKET.forEach(tk=>{const d=q[tk]; if(!d||d.change_pct==null||tk==='USDBRL=X')return;
+      if(d.change_pct>=0)up++;else down++;
+      if(!best||d.change_pct>best.c)best={tk,c:d.change_pct};
+      if(!worst||d.change_pct<worst.c)worst={tk,c:d.change_pct};
+    });
+    const tot=up+down; if(!tot||!best){el.innerHTML='';return;}
+    const r=up/tot;
+    const m=r>=0.6?['Animado','var(--green)']:r<=0.4?['Pesado','var(--red)']:['Misto','var(--gold)'];
+    const pctUp=Math.round(r*100);
+    const dol=q['USDBRL=X']; let dolFrase='';
+    if(dol&&dol.change_pct!=null){const a=dol.change_pct; dolFrase=Math.abs(a)<0.2?' Dólar estável.':a>0?` Dólar +${a}%.`:` Dólar −${Math.abs(a)}%.`;}
+    let evHTML='';
+    try{const ag=await(await fetch('/api/agenda')).json();
+      const forte=(ag.agenda||[]).filter(e=>(e.impacto||0)>=3)[0];
+      if(forte){const dd=forte.data.split('-').reverse().slice(0,2).join('/');
+        evHTML=`<div class="mkt-evt"><span class="mkt-evt-lbl">De olho · ${dd}</span><b>${escapeHtml(forte.evento)}</b><span class="mkt-evt-note">${escapeHtml(forte.afeta||forte.explicacao||'')}</span></div>`;}
+    }catch(e){}
+    const fraseClima=r>=0.6?'A maioria dos ativos está subindo hoje.':r<=0.4?'A maioria dos ativos está caindo hoje.':'O mercado está dividido hoje.';
+    const note=`<b style="color:var(--accent)">O dia em 30 segundos:</b> ${fraseClima} Maior queda <b>${nameOf(worst.tk)}</b> <b class="neg">${worst.c}%</b>, maior alta <b>${nameOf(best.tk)}</b> <b class="pos">+${best.c}%</b>.${dolFrase}`;
+    el.style.borderLeftColor=m[1];
+    patchHTML(el,
+      `<div class="mkt-main">`+
+        `<div class="mkt-mood"><span class="mkt-dot" style="background:${m[1]};color:${m[1]}"></span>`+
+          `<div><div class="mkt-lbl">Mercado hoje</div><div class="mkt-word" style="color:${m[1]}">${m[0]}</div></div></div>`+
+        `<div class="mkt-stats"><div class="mkt-st"><b class="pos">↑${up}</b><span>subindo</span></div>`+
+          `<div class="mkt-st"><b class="neg">↓${down}</b><span>caindo</span></div>`+
+          `<div class="mkt-bar"><span style="width:${pctUp}%"></span></div></div>`+
+        evHTML+
+      `</div><div class="mkt-note">${note}</div>`);
+  }catch(e){el.innerHTML='';}
+}
+const TF_LABELS={'1d':'📅 Diário','1h':'⏱️ 1 hora','15m':'⚡ 15 min'};
+async function openAnalyze(tk, tf){
+  tf=tf||'1d';
+  $('modal').classList.add('on');
+  $('modal_box').innerHTML=`<span class="x" onclick="closeModal()">×</span><h2 style="display:flex;align-items:center;gap:10px">${avatar(tk,null,'lg')}<span>${nameOf(tk)}</span></h2><div class="tk2">${tk}</div><div style="color:var(--mut);padding:14px 0">Analisando o ativo${tf!=='1d'?' (intraday — pode levar uns segundos a mais)':''}…</div>`;
+  try{
+    const d=await(await fetch('/api/analyze?ticker='+encodeURIComponent(tk)+'&tf='+tf)).json();
+    if(d.error)throw Error(d.error);
+    renderAnalyze(tk,d);
+  }catch(e){$('modal_box').innerHTML+=`<div class="err" style="display:block">Não consegui analisar agora: ${e.message}</div>`;}
+}
+// ---- gráfico de VELAS (candles) desenhado na mão (offline, sem plugin) + linhas do plano ----
+function fmtPr(v){const a=Math.abs(v);const d=a>=1000?0:a>=1?2:4;return Number(v).toLocaleString('pt-BR',{maximumFractionDigits:d});}
+function candleChart(cid, chart, op, tk, tf){
+  const velaLbl={'1h':'1 hora','15m':'15 min'}[tf]||'1 dia';
+  const cv=document.getElementById(cid); if(!cv) return;
+  const candles=chart.candles||[]; if(!candles.length) return;
+  const dpr=window.devicePixelRatio||1;
+  const W=cv.offsetWidth||600, H=parseInt(cv.getAttribute('height'))||200;
+  cv.width=W*dpr; cv.height=H*dpr;
+  const ctx=cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  const padL=6, padR=58, padT=10, padB=8;
+  const plotW=W-padL-padR, plotH=H-padT-padB;
+  let lo=Infinity, hi=-Infinity;
+  candles.forEach(c=>{ if(c[2]<lo)lo=c[2]; if(c[1]>hi)hi=c[1]; });
+  if(op){ [op.entrada,op.stop,op.alvo].forEach(v=>{ if(v!=null){ if(v<lo)lo=v; if(v>hi)hi=v; } }); }
+  if(!isFinite(lo)||!isFinite(hi)||hi<=lo) return;
+  const m=(hi-lo)*0.06; lo-=m; hi+=m;
+  const y=v=>padT+plotH-(v-lo)/(hi-lo)*plotH;
+  const n=candles.length, cw=plotW/n, bw=Math.max(1.2,Math.min(11,cw*0.62));
+  ctx.font='9px JetBrains Mono, monospace'; ctx.textBaseline='middle';
+  // grade + eixo de preço (direita)
+  for(let i=0;i<=3;i++){ const v=lo+(hi-lo)*i/3, yy=y(v);
+    ctx.strokeStyle='rgba(45,212,191,.08)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(padL,yy); ctx.lineTo(padL+plotW,yy); ctx.stroke();
+    ctx.fillStyle='#5f7d91'; ctx.textAlign='left'; ctx.fillText(fmtPr(v), padL+plotW+4, yy); }
+  // velas
+  candles.forEach((c,i)=>{ const o=c[0],h=c[1],l=c[2],cl=c[3], x=padL+cw*i+cw/2, up=cl>=o, col=up?'#2ee07a':'#ff5b5b';
+    ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(x,y(h)); ctx.lineTo(x,y(l)); ctx.stroke();
+    const yo=y(o), yc=y(cl); ctx.fillRect(x-bw/2, Math.min(yo,yc), bw, Math.max(1,Math.abs(yc-yo))); });
+  // linhas do PLANO (o "porquê") — sólidas se o gatilho disparou; tracejadas/apagadas se é só referência
+  const ativo = !!(op && op.disparado);
+  function linha(v,cor,tag){ if(v==null)return; const yy=y(v); ctx.globalAlpha=ativo?1:0.5; ctx.strokeStyle=cor; ctx.lineWidth=ativo?1.7:1.2; ctx.setLineDash(ativo?[7,3]:[3,4]);
+    ctx.beginPath(); ctx.moveTo(padL,yy); ctx.lineTo(padL+plotW,yy); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle=cor; ctx.textAlign='left'; ctx.fillText(tag, padL+2, (yy-7<padT?yy+8:yy-7)); ctx.globalAlpha=1; }
+  if(op){ linha(op.alvo,'#34e07f','🎯 alvo'); linha(op.entrada,'#00d4ff','▶ entrar'); linha(op.stop,'#ff6b6b','🛑 stop'); }
+  const cur=CUR(tk);
+  const ds=chart.dates||[];
+  const fmtD=s=>{const p=(s||'').split('-');return p.length===3?`${p[2]}/${p[1]}/${p[0].slice(2)}`:s;};
+  const vdesc=chart.intraday?`de <b>${velaLbl}</b> (cada vela = ${velaLbl}, atualiza durante o dia)`:`<b>diárias</b> (cada vela = 1 dia, fechamento)`;
+  const per=ds.length?`<div style="margin-bottom:5px;color:#7d93a5">🕒 Velas ${vdesc} — de <b>${fmtD(ds[0])}</b> a <b>${fmtD(ds[ds.length-1])}</b>.</div>`:'';
+  const velasTxt=`🟩 vela <b style="color:#2ee07a">verde</b> = subiu no período · 🟥 <b style="color:#ff5b5b">vermelha</b> = caiu.<br>`;
+  const linhasTxt=op?`<b style="color:#00d4ff">▶ entrar ${cur} ${op.entrada}</b> · <b style="color:#ff6b6b">🛑 stop ${cur} ${op.stop}</b> (sai no prejuízo) · <b style="color:#34e07f">🎯 alvo ${cur} ${op.alvo}</b> (realiza o lucro). A distância até o 🎯 alvo é <b>maior</b> que até o 🛑 stop — risco/retorno a seu favor (${op.risco_retorno||'1:3'}).`:'';
+  let body;
+  if(!op) body=velasTxt+`Sem níveis calculados agora.`;
+  else if(ativo) body=velasTxt+`As linhas (cheias) mostram o <b>plano pra valer agora</b>: `+linhasTxt;
+  else body=velasTxt+`As linhas (apagadas) são <b>níveis de referência</b> — <b>o gatilho ainda NÃO disparou</b>, então o ideal é <b>esperar o sinal</b>. Se um dia entrar, o plano seria: `+linhasTxt;
+  const leg=document.getElementById(cid+'_leg');
+  if(leg) leg.innerHTML = per + body;
+}
+function renderAnalyze(tk,d){
+  const cur=CUR(tk),luz={verde:'🟢',amarelo:'🟡',vermelho:'🔴'}[d.luz];
+  let op;
+  if(d.oportunidade){const o=d.oportunidade;
+    op=`<div class="block"><div class="lbl">💡 Oportunidade agora — ${o.nome}</div>
+      <div class="opp">
+        <div><div class="t">Entrar a</div><div class="vv">${cur} ${o.entrada}</div></div>
+        <div><div class="t">Stop (sair no prejuízo)</div><div class="vv" style="color:var(--red)">${cur} ${o.stop}</div></div>
+        <div><div class="t">Alvo de lucro</div><div class="vv" style="color:var(--green)">${cur} ${o.alvo}</div></div>
+      </div>
+      <div style="color:var(--mut);font-size:12px;margin-top:10px">${o.racional} Para cada R$1 arriscado, mira ganhar ${o.risco_retorno.replace('1:','')} (${o.risco_retorno}).</div>
+      <button style="width:100%;margin-top:12px" onclick="treinarAtivo('${tk}',${(d.plano&&d.plano.risco_retorno)?("'"+d.plano.risco_retorno+"'"):"null"})">💰 Treinar esse ativo <span style="font-weight:400">— abre o Treino com ele já escolhido</span></button></div>`;
+  } else {
+    op=`<div class="block"><div class="lbl">💡 Oportunidade agora</div><div style="color:var(--mut)">Nenhum ponto de entrada claro neste momento.</div></div>`;
+  }
+  const det=d.detalhes||{};
+  const trd={alta:'subindo',baixa:'caindo',lateral:'de lado'}[det.tendencia]||det.tendencia;
+  const vlt={alta:'instável',normal:'normal',baixa:'calmo'}[det.volatilidade]||det.volatilidade;
+  const vlm={forte:'forte',normal:'normal',fraco:'fraco'}[det.volume]||det.volume;
+  const _rv=det.volatilidade;
+  const risco=_rv==='alta'?['Selvagem',86,'var(--red)']:_rv==='baixa'?['Calmo',16,'var(--green)']:['Moderado',52,'var(--gold)'];
+  let freioLoss;
+  if(d.oportunidade && d.oportunidade.entrada && d.oportunidade.stop){const o=d.oportunidade;
+    const lp=Math.abs((o.entrada-o.stop)/o.entrada*100);
+    freioLoss=`💸 Se você arriscar <b>R$ 1.000</b> e o stop (${cur} ${o.stop}) bater, perde ~<b class="neg">R$ ${Math.round(1000*lp/100)}</b> (${lp.toFixed(1)}%). É a sua perda máxima planejada — pense se aguenta perder isso.`;
+  } else {
+    freioLoss='💸 Sem um ponto de saída (stop) claro agora. <b>Regra: sem stop definido, não entre</b> — é como dirigir sem freio.';
+  }
+  $('modal_box').innerHTML=
+    `<span class="x" onclick="closeModal()">×</span>
+     <h2 style="display:flex;align-items:center;gap:10px">${avatar(tk,null,'lg')}<span>${nameOf(tk)} <span style="color:var(--mut);font-size:15px">${cur} ${d.price.toLocaleString('pt-BR')}</span></span></h2>
+     <div class="tk2">${tk} · 💲 preço ao vivo agora · ${d.intraday?`📊 leitura ${d.tf==='1h'?'de 1 hora':'de 15 min'} · última vela ${d.asof}`:`📊 análise no fechamento de ${d.asof}`}</div>
+     <div class="tf-bar">${Object.keys(TF_LABELS).map(v=>`<span class="tfchip${(d.tf||'1d')===v?' on':''}" onclick="openAnalyze('${tk}','${v}')">${TF_LABELS[v]}</span>`).join('')}<span class="tf-hint">— diário pra decidir; intraday pra ver o dia</span></div>
+     <div class="semaf ${d.luz}"><span class="dot"></span> ${luz} ${d.titulo}</div>
+     <div class="risco"><div class="risco-top">⚡ Risco (sobe-e-desce): <b style="color:${risco[2]}">${risco[0]}</b></div>
+       <div class="risco-bar"><span class="risco-mark" style="left:${risco[1]}%"></span></div>
+       <div class="risco-ends"><span>🟢 Calmo</span><span>Moderado</span><span>Selvagem 🔴</span></div></div>
+     <div class="block freio">
+       <div class="lbl">🛡️ Antes de arriscar dinheiro de verdade</div>
+       <div id="freio_evt" class="freio-evt"></div>
+       <div class="freio-line">${freioLoss}</div>
+       <div class="freio-rule">📏 <b>Regra de ouro:</b> nunca arrisque mais de <b>1–2% do seu dinheiro</b> numa única operação. Assim, mesmo errando várias vezes seguidas, você não quebra.</div>
+     </div>
+     ${(d.chart&&d.chart.candles&&d.chart.candles.length)?'<div class="block"><div class="lbl">📈 Gráfico de velas — e o porquê da entrada</div><canvas id="an_chart" height="200"></canvas><div id="an_chart_leg" class="chart-leg"></div></div>':''}
+     <div class="mblocks">
+       <div class="block"><div class="lbl">Como está</div>${d.resumo}</div>
+       <div class="block"><div class="lbl">O que fazer</div>${d.o_que_fazer}</div>
+     </div>
+     <div class="mblocks2">
+     ${op}
+     <div class="block"><div class="lbl">🔍 Em que essa leitura se baseia</div>
+       <div style="font-size:12px;line-height:1.65">
+       O semáforo junta o <b>termômetro</b> do ativo (a direção dele) com <b>oportunidades técnicas</b> conhecidas. Hoje:
+       <div style="margin-top:8px">• Direção: <b>${trd}</b> (preço vs. médias de 50 e 200 dias)<br>
+       • Oscilação: <b>${vlt}</b> · Volume: <b>${vlm}</b> · Força do movimento (RSI): <b>${det.rsi}</b></div>
+       ${d.oportunidade?`<div style="margin-top:8px">A oportunidade é o método <b>"${d.oportunidade.nome}"</b> — ${d.oportunidade.racional}</div>`:''}
+       </div></div>
+     </div>
+     <div class="block"><div class="lbl">📚 O estudo por trás — por que entrar e por que sair</div>
+       <div style="font-size:12px;line-height:1.6">
+         <b>De onde saem o stop e o alvo</b> (não é chute):<br>
+         • <b style="color:#ff6b6b">🛑 Stop</b> = 2× o <b>ATR</b> (${cur} ${d.atr}) abaixo da entrada. O ATR é o tamanho do balanço normal do ativo — pôr o stop a 2× evita você ser estopado por um tranco comum.<br>
+         • <b style="color:#34e07f">🎯 Alvo</b> = 3× a distância do stop (seu <b>3x1</b>): arrisca 1 pra buscar 3. Por isso o alvo fica bem mais longe que o stop.
+         <div style="margin-top:10px"><b>Os 3 gatilhos que o robô vigia</b> — cada um só "vale" quando a condição acontece agora:</div>
+         ${(d.setups||[]).map(s=>`<div class="setup-row${s.disparado?' on':''}"><b>${s.disparado?'✅':'⏳'} ${escapeHtml(s.nome)}</b> — ${s.racional} ${s.disparado?'<b style="color:var(--green)">(disparou agora — vira o plano cheio)</b>':`<span class="muted">(ainda não: ${escapeHtml(s.porque_nao||'condição não presente')})</span>`}</div>`).join('')}
+         <div style="margin-top:9px;font-size:11px;color:var(--mut)">📐 Indicadores: médias de <b>50 e 200</b> (tendência de fundo) · <b>RSI</b> ${det.rsi} (força/esticada) · <b>ATR</b> (volatilidade → stop) · máxima de <b>20 períodos</b> (rompimento) · <b>Bollinger</b> (exagero de baixa).</div>
+       </div></div>
+     <div class="block"><div class="lbl">📊 E se você tivesse seguido uma estratégia? <span style="color:var(--mut);font-weight:400;text-transform:none;font-size:11px">— toque pra trocar</span></div>
+       <div class="bt-strats" id="bt_strats"></div>
+       <div id="bt_plain"><div class="muted">Calculando sobre o histórico real…</div></div></div>
+     <div style="color:var(--mut);font-size:11px;margin-top:4px">Leitura técnica automática sobre o preço real — <b>não é recomendação de investimento</b>. A decisão e o risco são seus.</div>`;
+  if(d.chart&&d.chart.candles&&d.chart.candles.length){
+    candleChart('an_chart', d.chart, d.plano, tk, d.tf);
+  }
+  setupModalBacktest(tk);
+  freioEvento();
+}
+// ---- freio: avisa se tem evento forte chegando (a gente já tem a agenda) ----
+async function freioEvento(){
+  const el=$('freio_evt'); if(!el)return;
+  try{
+    const d=await(await fetch('/api/agenda')).json();
+    const hoje=new Date(); hoje.setHours(0,0,0,0);
+    for(const e of (d.agenda||[])){
+      if((e.impacto||0)<3) continue;
+      const [Y,M,D]=e.data.split('-').map(Number), dt=new Date(Y,M-1,D);
+      const dias=Math.round((dt-hoje)/86400000);
+      if(dias>=0 && dias<=5){
+        const quando=dias===0?'HOJE':dias===1?'AMANHÃ':`em ${dias} dias`;
+        el.innerHTML=`⚠️ <b>${escapeHtml(e.evento)}</b> ${quando} — o preço pode sacudir forte. Pense bem antes de entrar logo agora; às vezes vale esperar passar.`;
+        return;
+      }
+    }
+  }catch(e){}
+}
+// ---- "E se você tivesse seguido uma estratégia?" — backtest em linguagem leiga, interativo ----
+const ESTRAT_AMIGAVEL=[['sma_crossover','Seguir a tendência'],['rsi_mean_reversion','Comprar nas quedas'],
+  ['macd','Surfar a força'],['donchian_breakout','Rompimento']];
+function setupModalBacktest(tk){
+  const box=$('bt_strats'); if(!box)return;
+  box.innerHTML=ESTRAT_AMIGAVEL.map(([k,l],i)=>
+    `<span class="bchip${i===0?' on':''}" onclick="selStrat(this,'${tk}','${k}','${l.replace(/'/g,"")}')">${l}</span>`).join('');
+  runModalBacktest(tk,ESTRAT_AMIGAVEL[0][0],ESTRAT_AMIGAVEL[0][1]);
+}
+function selStrat(el,tk,k,l){
+  el.parentNode.querySelectorAll('.bchip').forEach(x=>x.classList.remove('on'));
+  el.classList.add('on'); runModalBacktest(tk,k,l);
+}
+async function runModalBacktest(tk,strat,label){
+  const box=$('bt_plain'); if(!box)return;
+  box.innerHTML='<div class="muted">Calculando sobre o histórico real… ⏳</div>';
+  try{
+    const d=await(await fetch('/api/backtest?ticker='+encodeURIComponent(tk)+'&strategy='+strat+'&start=2015-01-01')).json();
+    if(d.error)throw Error(d.error);
+    if($('bt_plain')!==box) return;   // modal trocou de ativo no meio do caminho
+    const s=d.stats, venceu=s.capital_final>=10000;
+    const bench=d.chart.benchmark[d.chart.benchmark.length-1];
+    const melhor=s.capital_final>=bench;
+    box.innerHTML=
+      `<div style="font-size:13.5px;line-height:1.75">`+
+        `Seguindo <b>"${label}"</b> nesse ativo desde ${String(d.period.start).slice(0,4)}, `+
+        `<b class="${venceu?'pos':'neg'}">US$ 10 mil teriam virado ${money(s.capital_final)}</b> `+
+        `(${pct(s.cagr)} ao ano).<br>`+
+        `No pior momento, chegou a cair <b class="neg">${pct(s.max_drawdown)}</b> — é o tranco que você teria de aguentar.<br>`+
+        `Só comprar e deixar parado teria virado <b>${money(bench)}</b> — ou seja, a estratégia `+
+        `<b class="${melhor?'pos':'neg'}">${melhor?'valeu a pena':'NÃO valeu o esforço'}</b> aqui.`+
+      `</div>`+
+      `<div class="muted" style="font-size:11px;margin-top:8px">Cálculo real sobre ${d.period.n} pregões. Passado não garante o futuro.</div>`;
+  }catch(e){box.innerHTML='<div class="muted">Não consegui calcular agora: '+e.message+'</div>';}
+}
+function closeModal(){$('modal').classList.remove('on');}
+function legendaHTML(){
+  return `<span class="x" onclick="closeModal()">×</span>
+    <h2 style="display:flex;align-items:center;gap:8px">🗺️ Como ler este painel</h2>
+    <div class="tk2">Um guia rapidinho de todas as cores e símbolos — pra não restar dúvida</div>
+    <div class="leg-grid">
+      <div class="leg-it"><span class="leg-dot" style="background:var(--green)"></span><div><b>Verde = subindo</b><br>o preço está pra cima (no dia, ou no resultado do treino).</div></div>
+      <div class="leg-it"><span class="leg-dot" style="background:var(--red)"></span><div><b>Vermelho = caindo</b><br>o preço está pra baixo.</div></div>
+      <div class="leg-it"><span>🟢🟡🔴</span><div><b>Semáforo do ativo</b><br>🟢 momento favorável · 🟡 melhor observar · 🔴 arriscado agora.</div></div>
+      <div class="leg-it"><span>★★★</span><div><b>Estrelas = impacto</b><br>o quanto aquele evento ou cenário mexe no mercado (3 = mexe muito).</div></div>
+      <div class="leg-it"><span class="leg-ring"></span><div><b>Anel no ícone</b><br>a corzinha em volta da marca mostra a direção do dia (verde sobe / vermelho cai).</div></div>
+      <div class="leg-it"><span>📈📉</span><div><b>Sobe / cai</b><br>quem tende a ganhar (📈) ou perder (📉) com aquela notícia ou cenário.</div></div>
+      <div class="leg-it"><span>⚡</span><div><b>Risco (sobe-e-desce)</b><br>Calmo, Moderado ou Selvagem — o quanto o preço balança.</div></div>
+      <div class="leg-it"><span>🐺</span><div><b>Faro</b><br>o botão verde no canto: pergunte qualquer coisa, em qualquer tela.</div></div>
+    </div>
+    <div style="color:var(--mut);font-size:11px;margin-top:12px">Tudo é calculado sobre preços reais — nada é palpite. E nada aqui é recomendação de investimento.</div>`;
+}
+function abrirLegenda(){ $('modal_box').innerHTML=legendaHTML(); $('modal').classList.add('on'); }
+$('modal').onclick=e=>{if(e.target.id==='modal')closeModal();};
+$('treino_modal').onclick=e=>{if(e.target.id==='treino_modal')fecharTreino();};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();fecharTreino();}});
+async function loadChances(){
+  try{
+    const d=await(await fetch('/api/scan')).json();
+    const chances=(d.chances||[]);
+    const verdes=chances.filter(c=>c.luz==='verde');
+    const amarelos=chances.filter(c=>c.luz==='amarelo');
+    const lista=[...verdes,...amarelos];   // melhores primeiro: comprar antes de observar
+    if(!lista.length){patchHTML($('chances_list'),'<div class="muted">Nada favorável agora.</div>');return;}
+    const card=c=>{const nm=nameOf(c.ticker), verde=c.luz==='verde';
+      return `<div class="quote ${verde?'up':'obs'}" onclick="openAnalyze('${c.ticker}')" title="${escapeHtml(c.tem_op?c.op_nome:c.titulo)}">
+        <span class="qid">${avatar(c.ticker,nm,'sm')}<span class="nm">${nm}</span></span>
+        <span class="pr">${CUR(c.ticker)} ${c.price!=null?Number(c.price).toLocaleString('pt-BR'):'—'}</span>
+        <span class="mbadge ${verde?'v':'a'}">${verde?'comprar':'observar'}</span></div>`;};
+    patchHTML($('chances_list'),'<div class="watch">'+lista.slice(0,10).map(card).join('')+'</div>');
+  }catch(e){patchHTML($('chances_list'),'<div class="muted">—</div>');}
+}
+const _temImpacto=n=>(n.impacto&&(n.impacto.sobe||n.impacto.cai))?1:0;
+async function loadIniNews(){
+  try{
+    const d=await(await fetch('/api/news?cat=tudo')).json();
+    if(!d.noticias||!d.noticias.length){patchHTML($('ini_news'),'<div class="muted">Sem manchetes agora.</div>');return;}
+    // prioriza manchetes COM leitura de impacto (quais ações sobem/caem + se a projeção bateu)
+    const lista=d.noticias.slice().sort((a,b)=>_temImpacto(b)-_temImpacto(a));
+    patchHTML($('ini_news'), lista.slice(0,20).map(newsCard).join(''));
+    const u=$('news_upd'); if(u){const t=new Date();const z=n=>String(n).padStart(2,'0');u.textContent=`⟳ ${z(t.getHours())}:${z(t.getMinutes())}`;}
+  }catch(e){patchHTML($('ini_news'),'<div class="muted">—</div>');}
+}
+
+// auto-refresh: todos os blocos do cockpit vivem juntos
+setInterval(()=>{if(secVisible())refreshQuotes();},20000);                 // cotações: 20s
+setInterval(()=>{if(secVisible())loadChances();},600000);                 // melhores: 10min
+setInterval(()=>{if(secVisible()){loadResumo();loadIniNews();}},300000);  // faixa + manchetes: 5min
+setInterval(()=>{if(secVisible())loadAgenda();},900000);                  // agenda: 15min
+
+fillAssets();
+fillBusca();
+setupInicio();      // cotações + chips de categoria
+loadChances();      // 🔥 melhores agora
+loadIniNews();      // 📰 manchetes
+loadResumo();       // faixa do mercado (topo)
+loadAgenda();       // 📅 agenda + alimenta o "quem ganha/perde" (oculto)
+loadPaper();        // 💰 mini-treino (saldo/P&L)
+loadRealStatus();   // status da conta real (usado no overlay do treino)
+aplicaFonte();
+{const sp=new URLSearchParams(location.search), a=sp.get('ativo'); if(a) openAnalyze(a.toUpperCase(), sp.get('tf')||'1d');}
+{if(new URLSearchParams(location.search).get('treino')==='1') abrirTreino();}
+// esqueleto enquanto carrega
+{const SKEL='<div class="skel-c"><div class="skel"></div><div class="skel"></div></div>';
+ ['chances_list','ini_news','agenda_list'].forEach(id=>{const el=$(id); if(el && el.querySelector('.muted')) el.innerHTML=SKEL;});}
+// ao voltar pra janela, atualiza tudo (o dado pode ter envelhecido)
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) return;
+  refreshQuotes();loadResumo();loadIniNews();loadChances();loadAgenda();loadPaper();
+});
+// ---- limpeza de cache: garante que qualquer service worker antigo seja removido ----
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{});
+  if(window.caches && caches.keys) caches.keys().then(ks=>ks.forEach(k=>caches.delete(k))).catch(()=>{});
+}
+// ---- diagnóstico: informa o tamanho REAL da tela do usuário (pro Claude reproduzir e ajustar) ----
+try{ fetch('/api/clientinfo',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({w:window.innerWidth,h:window.innerHeight,dpr:window.devicePixelRatio,
+    sw:screen.width,sh:screen.height,ua:navigator.userAgent})}); }catch(e){}
+</script>
+</body>
+</html>

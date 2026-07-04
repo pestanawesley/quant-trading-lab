@@ -1,0 +1,13 @@
+# Segredos de conta real — NUNCA versionar
+secrets.env
+
+# Dados locais / cache
+paper.json
+clientinfo.json
+data_cache/
+__pycache__/
+*.pyc
+
+# Docs internos (não publicar na vitrine)
+CLAUDE.md
+CONTA_REAL_ROADMAP.md
